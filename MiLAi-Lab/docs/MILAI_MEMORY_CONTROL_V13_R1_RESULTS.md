@@ -156,7 +156,7 @@ PQ-A 相对 PQ-U 的输入 tokens 节省 15.46%，区间 [12.6%, 18.3%]，质量
 
 时延主表保留全部窗口。最初两个任务块中的 5 个臂窗口与额外 CPU 离线诊断有时间重叠，后台诊断约用 384.1 CPU 秒后退出。事后在所有方法共同排除这两个完整块，剩余 118 题上，含加载 p50 为 B1 1,117、DQ 1,594、NET-U 1,604、PQ-A 1,482 毫秒。各方法使用相同任务切片。[时段重叠](/cra/milai-experiments/v13-qrag/r1/qr-dev72-cpu-window.json) [时延敏感性](/cra/milai-experiments/v13-qrag/r1/dev150-timing-sensitivity.json)
 
-阶段一实际新增费用为 12,684 次训练请求、1,200 次评价请求，合计 13,884。加接手前的 5,104 次，全项目累计 18,988 次新请求，provider ID 数相同，未知费用为零。训练吞吐、加载以及每任务分布均见相应报告。QR 实际使用 6,741,588 输入和 430,513 输出 tokens，控制器驻留 2.803 GPU 小时，TD 拟合累计 0.540 GPU 小时。[项目账本](/cra/milai-experiments/v13-qrag/r1/project-reader-costs.json) [QR 成本](/cra/milai-experiments/v13-qrag/r1/qr-6000-training-cost.json)
+阶段一实际新增费用为 12,684 次训练请求、1,200 次评价请求，合计 13,884。加接手前的 5,104 次，全项目累计 18,988 次新请求，provider ID 数相同，未知费用为零。训练吞吐、加载以及每任务分布均见相应报告。QR 实际使用 6,741,588 输入和 430,513 输出 tokens，控制器驻留 2.803 GPU 小时，TD 拟合累计 0.540 GPU 小时。[项目账本](/cra/milai-experiments/v13-qrag/r1/dev150-project-reader-costs.json) [QR 成本](/cra/milai-experiments/v13-qrag/r1/qr-6000-training-cost.json)
 
 QR 的同一暴露诊断给出 55/61 过读、4/11 误停和 0.13292 的平均有限池 regret。标签是固定 π₀ 的续跑，QR 是在线 PQN。这个数衡量在固定比较上的部署选择，不支持同策略价值校准的解释。[六方法诊断](/cra/milai-experiments/v13-qrag/r1/dev72-6k-summary.json)
 
@@ -165,6 +165,20 @@ QR 的同一暴露诊断给出 55/61 过读、4/11 误停和 0.13292 的平均�
 DQ 用作本次最高分的直接监督对照。NET-U 的 6k 质量最接近 DQ，需更大开发队列分辨同数据损失差异。PQ-A 是减少实际读取的候选，按来源检验成本收益能否保住质量。TIE-U、QR 和 PQ-U 保留本次成绩，B1、冻结 GTE 已有完整 TUNE605 实测。05:52 已登记并开始 DQ、NET-U、PQ-A 三臂完整 TUNE605，同一队列 222 个原生组，新增评价上限为 1,815 次，新增训练标签为零。TUNE605 包含这 150 个已曝光开发题。12k 名单依据完整读出另行冻结。[筛选依据](/cra/milai-experiments/v13-qrag/r1/tune605-shortlist.json) [完整 TUNE 窗口](/cra/milai-experiments/v13-qrag/r1/tune605-registration/registration.json)
 
 16 候选部署迁移已单独登记，并排在完整 TUNE605 之后。与原 8 候选比较共用八个 6k 部署、同一 DEV150 与 2,048-token 预算，保持检索前 32 个对象，只将可评分前缀从 8 增至 16。新增训练请求为 0，额外评价上限为 1,200。三来源实际冷启动菜单曾在预算下逐项检查，较短原始候选库自然返回可用前缀。[迁移决定](/cra/milai-experiments/v13-qrag/r1/candidate-transfer-16/decision.json) [菜单检查](/cra/milai-experiments/v13-qrag/r1/candidate-menu-check.json)
+
+## 完整 TUNE605 与 12k 决策
+
+06:41，114 个同期窗口完成，三个方法各结算 605 次新请求，原生评分完整。该阶段项目累计 20,803 次，额外评价 1,815 次。
+
+| 方法 | Mu 原生质量 | QASPER F1 | Persona 准确率 | 三源宏质量 | 读取数/题 | 输入 tokens/题 | 含加载 p50 / p95 毫秒 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| DQ | 20.88 | 35.02 | 26.73 | 27.54 | 4.33 | 1,604 | 1,610 / 2,228 |
+| NET-U | 19.17 | 35.85 | 28.71 | 27.91 | 4.34 | 1,603 | 1,592 / 2,235 |
+| PQ-A | 21.11 | 38.75 | 28.22 | 29.36 | 3.55 | 1,384 | 1,416 / 2,145 |
+
+PQ-A 相对 DQ 为 +1.82 点，原生组 95% 区间 [−0.39, +4.06]，输入节省 13.72%。NET-U 相对 DQ 为 +0.37 点，区间 [−1.25, +1.86]，输入节省 0.05%。补充查看 DEV150 原生组之外的 455 题、168 个完整开发组，PQ-A−DQ 为 +2.50 点，区间 [−0.10, +5.10]。完整 TUNE 上，PQ-A 相对历史 B1 为 +3.79 点，区间 [+0.95, +6.69]。B1 来自不同服务窗口。这里的筛选仍只使用开发组。[TUNE 完整结果](/cra/milai-experiments/v13-qrag/r1/tune605-results.json) [来源分组敏感性](/cra/milai-experiments/v13-qrag/r1/tune605-group-sensitivity.json) [TUNE 费用](/cra/milai-experiments/v13-qrag/r1/tune605-project-reader-costs.json)
+
+**入选 12k 的是 PQ-A 和 DQ。** PQ-A 在较大开发队列上同时表现出更低读取成本与更高质量点估计。DQ 提供最简单的直接结果监督对照。NET-U 与 DQ 的质量、成本仍接近，新增配对目标的任务主张尚未成立。两条路线从各自 6k 权重访问 TRAIN 状态、完成真实续跑，各追加最多 6,000 反馈曝光。12k 用同一 DEV150 轮换两个模型和 B1，另计最多 450 次评价。QR 保留其完整 6k 参照。24k 按实际 12k 学习曲线决定。16 候选部署另有独立队列和预算。[12k 冻结选择](/cra/milai-experiments/v13-qrag/r1/selection-a11-12000.json)
 
 ## 执行入口和当前结论
 
@@ -191,4 +205,4 @@ export CUDA_VISIBLE_DEVICES="${MILAI_CTRL_GPU:?use assigned controller GPU}"
   --refit-method TIE-U --refit-method NET-U
 ```
 
-截至 2026-11-29 05:52，第一阶段 6k 主表与费用已关闭，完整 TUNE605 正在执行。12k、24k、未训练预算及独立确认结论等待各自的实际结果。
+截至 2026-11-29 06:44，6k 主表和 TUNE605 已关闭，16 候选读出已开始。DQ、PQ-A 的 12k 串行任务已登记并排在该窗口之后，24k、未训练预算及独立确认结论等待后续实测。

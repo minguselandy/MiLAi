@@ -328,6 +328,62 @@ def group_examples(runs, names):
     return examples
 
 
+def tune_group_sensitivity(root, methods):
+    """Inspect candidate choices on whole TUNE groups outside the original DEV150 screen."""
+    full = json_file(root / "rosters/tune-2048.json")
+    dev = json_file(root / "rosters/curve-2048.json")
+    exposed = {(t["dataset"], t["native_group"]) for t in dev["tasks"]}
+    tasks = [t for t in full["tasks"] if (t["dataset"], t["native_group"]) not in exposed]
+    ids = {str(t["task_id"]) for t in tasks}
+    outside = dict(
+        full,
+        tasks=tasks,
+        target_tasks=len(tasks),
+        task_counts=dict(Counter(t["dataset"] for t in tasks)),
+        predeclared_unevaluable_tasks={
+            k: v for k, v in full.get("predeclared_unevaluable_tasks", {}).items() if k in ids
+        },
+    )
+    candidates = {m: Path(d["path"]) for m, d in methods.items()}
+    baseline_name = json_file(root / "baselines/rule-selection.json")["selected"]
+    ref = root / "baselines/tune" / baseline_name
+    if json_file(ref / "run.json")["status"] != "COMPLETED":
+        raise ValueError("Missing historical full-TUNE practical control")
+    results = {}
+    keys = (
+        "quality_delta_points",
+        "quality_interval_95",
+        "reader_input_token_savings",
+        "token_savings_interval_95",
+        "source_strata",
+        "independent_groups",
+    )
+    for label, roster in (("full", full), ("outside_dev150", outside)):
+        comparisons = {}
+        for i, (m, path) in enumerate(candidates.items()):
+            other = {baseline_name: ref}
+            if label == "outside_dev150":
+                other.update(
+                    {n: candidates[n] for n in list(candidates)[:i]}
+                )
+            for n, baseline in other.items():
+                raw = paired_comparison(
+                    [path], baseline, dev_roster=roster, repeats=5000, seed=20261125
+                )
+                comparisons[m + "_minus_" + n] = {k: raw[k] for k in keys}
+        results[label] = dict(
+            tasks=len(roster["tasks"]),
+            groups=len({(t["dataset"], t["native_group"]) for t in roster["tasks"]}),
+            comparisons=comparisons,
+        )
+    return dict(
+        results=results,
+        practical_reference=str(ref),
+        new_reader_requests=0,
+        scope="Development only. Historical B1 and selected TUNE runs use different time windows.",
+    )
+
+
 def readout(args):
     root = args.root
     rows = {}
@@ -393,6 +449,10 @@ def readout(args):
             else "frozen_candidate_transfer",
         ),
     )
+    if args.cohort == "tune" and args.scored_objects == 8:
+        write_json(
+            args.runs.parent / "tune605-group-sensitivity.json", tune_group_sensitivity(root, rows)
+        )
     if args.scored_objects != 8:
         original_dir = root / "r1"
         reference = json_file(
@@ -434,7 +494,9 @@ def readout(args):
                 scope="Frozen deployment transfer, different measured time windows",
             ),
         )
-    write_json(args.runs.parent / "project-reader-costs.json", aggregate(root))
+    billing = aggregate(root)
+    write_json(args.runs.parent / (args.runs.name + "-project-reader-costs.json"), billing)
+    write_json(args.runs.parent / "project-reader-costs.json", billing)
     if args.cohort == "curve" and args.scored_objects == 8:
         write_json(args.runs.parent / "training-stage-costs.json", stage_costs(root, args.seed))
         points = [json_file(args.runs.parent / "curve-points" / (name + ".json")) for name in usage]

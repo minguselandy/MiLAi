@@ -144,7 +144,10 @@ def run_window(args, root):
         ):
             raise ValueError("Incomplete S1 or common feedback")
     with (root / ".phase-advance.lock").open("a") as owner:
-        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        grant = (
+            fcntl.LOCK_EX if getattr(args, "wait_owner", False) else fcntl.LOCK_EX | fcntl.LOCK_NB
+        )
+        fcntl.flock(owner, grant)
         # Drain the previous bounded pack, fit or evaluation before admitting REF.
         activate(root, [], reason="R1 serial handoff", serial=True)
         with (
@@ -257,6 +260,11 @@ if __name__ == "__main__":
         "--window", choices=("reference", "pq", "qr", "fit", "evaluate", "reader", "policy")
     )
     p.add_argument("--attach-pq-pid", type=int)
+    p.add_argument(
+        "--wait-owner",
+        action="store_true",
+        help="Queue this finite window until the previous owner completes its drain",
+    )
     p.add_argument("worker", nargs=argparse.REMAINDER)
     args = p.parse_args()
     if args.worker[:1] == ["--"]:
