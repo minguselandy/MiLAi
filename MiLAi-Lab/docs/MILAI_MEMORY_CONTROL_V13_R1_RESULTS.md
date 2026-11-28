@@ -38,9 +38,9 @@ Warm 的 550 个根状态中有 515 个存在有效比较，质量有效和共�
 
 22:48 两个 warm 拟合均已完成，各执行 54 次优化、1,650 个根曝光、3,465 次合格配对监督，保存后重载评分一致。训练循环实测 TIE 309.29 秒、NET 312.68 秒。相同 seed、根顺序、原生组权重和标签下，两者使用相同 κ。新增训练标签为零。[TIE 拟合收据](/cra/milai-experiments/v13-qrag/fits/a11-f11-warm-tie_uniform/run.json) [NET 拟合收据](/cra/milai-experiments/v13-qrag/fits/a11-f11-warm-net_uniform/run.json)
 
-DQ 的 CPU 读出覆盖共同 72 个状态。过读子集的平均 eU/eQ/eC 为 +0.16791/+0.12971/+0.03820；共同状态上为 +0.02056/−0.01809/+0.03864。52 次过读中 48 次为质量平局且读取更贵。共同状态质量误差的原生组分层 95% 区间为 [−0.13279, +0.09107]，成本低估贡献为 [+0.03535, +0.04182]。最大单例来自 MuSiQue，实测质量差 −1.0。两次实际错误条件不同，后续配对不确定性分析使用共享原生组抽样。[DQ 分解与来源明细](/cra/milai-experiments/v13-qrag/r1/dev72-dq-2k.json)
+DQ 的 CPU 读出覆盖共同 72 个状态。过读子集的平均 eU/eQ/eC 为 +0.16791/+0.12971/+0.03820。共同状态上为 +0.02056/−0.01809/+0.03864。52 次过读中 48 次为质量平局且读取更贵。共同状态质量误差的原生组分层 95% 区间为 [−0.13279, +0.09107]，成本低估贡献为 [+0.03535, +0.04182]。最大单例来自 MuSiQue，实测质量差 −1.0。两次实际错误条件不同，后续配对不确定性分析使用共享原生组抽样。[DQ 分解与来源明细](/cra/milai-experiments/v13-qrag/r1/dev72-dq-2k.json)
 
-相同 CPU 前向下，四份 warm 模型在共同分母上的读出如下。eU 为净收益误差，eQ 为质量差误差，eC 为折合净效用单位的相对成本低估；每行均满足 eU = eQ + eC。[共同分母与配对原生组区间](/cra/milai-experiments/v13-qrag/r1/dev72-all-2k.json)
+相同 CPU 前向下，四份 warm 模型在共同分母上的读出如下。eU 为净收益误差，eQ 为质量差误差，eC 为折合净效用单位的相对成本低估。每行均满足 eU = eQ + eC。[共同分母与配对原生组区间](/cra/milai-experiments/v13-qrag/r1/dev72-all-2k.json)
 
 | 2k 方法 | 共同 72 个状态 eU / eQ / eC | 过读子集 eU / eQ / eC | 过读中的质量平局且读取更贵 |
 | --- | --- | --- | ---: |
@@ -71,13 +71,13 @@ R1 在 6k 及原有 12k 的原生批次边界保存在线模型、目标模型�
 
 新增包每遍共有 2,305 对质量可测比较，且全部有可观测总成本。298 对观测质量不同。新增阶段 κ = 0.110497432，1,037 个根有共同有效配对。逐对独立累加的旧 PQ 标量系数，与新目标按 κ 缩放的总系数，在 warm 均为 1.1151324213，在新增阶段均为 2.2024026171。930 个净负 READ/HANDOFF 比较中，885 个质量平局，占 95.16%。这是冻结 TRAIN 包内监督支持的描述。
 
-该臂实际消耗 Reader 输入 4,947,493 tokens、输出 272,379 tokens，26 次已付格式失败计入总量。另有 111 条兼容结果复用。均匀采集各次调用记录的墙钟合计 4,511.25 秒，含设置及 pack 计算，约 0.887 次新请求/秒。该臂使用固定规则，控制器 GPU 前向计时为零，Reader 使用现有两卡服务。整项目的结算请求数为 9,104，观察到同数的不同 provider 响应 ID；其中 2,900 个历史请求以窗口结算记录归属。四模型同数据比较的新增物理训练费用均归于这份均匀包。[采集收据](/cra/milai-experiments/v13-qrag/collection/a11-PQ-U-6000/progress.json) [项目费用](/cra/milai-experiments/v13-qrag/r1/uniform-6000-project-cost.json)
+该臂实际消耗 Reader 输入 4,947,493 tokens、输出 272,379 tokens，26 次已付格式失败计入总量。另有 111 条兼容结果复用。均匀采集各次调用记录的墙钟合计 4,511.25 秒，含设置及 pack 计算，约 0.887 次新请求/秒。该臂使用固定规则，控制器 GPU 前向计时为零，Reader 使用现有两卡服务。整项目的结算请求数为 9,104，观察到同数的不同 provider 响应 ID。其中 2,900 个历史请求以窗口结算记录归属。四模型同数据比较的新增物理训练费用均归于这份均匀包。[采集收据](/cra/milai-experiments/v13-qrag/collection/a11-PQ-U-6000/progress.json) [项目费用](/cra/milai-experiments/v13-qrag/r1/uniform-6000-project-cost.json)
 
 首个 6k 控制器 DQ 在此新增包上完成三遍、3,384 个根曝光和 108 次更新，训练循环 625.04 秒，发布后重载评分一致。自然 DEV150 同期读出等待全部比较权重。[DQ 6k 权重](/cra/milai-experiments/v13-qrag/weights/round-models/a11-f11-DQ-6000/checkpoint) [拟合收据](/cra/milai-experiments/v13-qrag/fits/a11-f11-DQ-6000/run.json)
 
 00:27，DQ 的 CPU 同状态诊断显示 6k 时 72 次均选择 READ，过读 61/61（2k 为 52/61），误停 0/11。共同状态 eU/eQ/eC 为 +0.11759/+0.08652/+0.03107，过读子集为 +0.24455/+0.21440/+0.03015。成本低估比 2k 减轻，质量增益高估扩大。平均有限池 regret 从 0.08208 升到 0.08715，配对增加 0.00506，原生组分层 95% 区间 [+0.00177, +0.00874]。这是固定动作对和冻结 continuation 的开发读出。[两阶段实测比较](/cra/milai-experiments/v13-qrag/r1/dev72-gte-learning.json)
 
-PQ-U 在相同新增包上完成了 108 次更新、3,384 个根曝光，训练循环 682.65 秒。6k 的 PQ-U 同样在这 72 个状态上全部选择 READ，过读 61/61、误停 0/11；其共同状态 eU/eQ/eC 为 +0.14607/+0.11662/+0.02945。
+PQ-U 在相同新增包上完成了 108 次更新、3,384 个根曝光，训练循环 682.65 秒。6k 的 PQ-U 同样在这 72 个状态上全部选择 READ，过读 61/61、误停 0/11。其共同状态 eU/eQ/eC 为 +0.14607/+0.11662/+0.02945。
 
 00:45，四个同数据 6k 模型均已发布。每个模型在新增包各训练三遍，均为 108 次更新、3,384 个根曝光。下表时长只包含各自的新增阶段训练循环。
 
@@ -90,7 +90,18 @@ PQ-U 在相同新增包上完成了 108 次更新、3,384 个根曝光，训练�
 
 [四份正式模型](/cra/milai-experiments/v13-qrag/weights/round-models) [拟合合同和逐步梯度](/cra/milai-experiments/v13-qrag/fits)
 
-原结构化 PQ-A 已接入相同的机制池、原 paired warm 采样器及固定 π₀。观察到 52 次新增臂内曝光时，物理新请求为 16；最终成本以关账记录为准。[主动臂运行状态](/cra/milai-experiments/v13-qrag/collection/a11-PQ-A-6000/progress.json)
+原结构化 PQ-A 已接入相同的机制池、原 paired warm 采样器及固定 π₀。观察到 52 次新增臂内曝光时，物理新请求为 16。最终成本以关账记录为准。[主动臂运行状态](/cra/milai-experiments/v13-qrag/collection/a11-PQ-A-6000/progress.json)
+
+01:15，四份均匀 6k 权重完成相同 CPU 读出。四个模型在这 72 个状态的实测 READ/HANDOFF 比较中全部选 READ，过读均为 61/61，误停均为 0/11，平均有限池 regret 均为 0.08715。两种新目标改变了分数，在这个已曝光开发队列上没有改善停止选择。
+
+| 6k 模型 | 共同 72 个状态 eU / eQ / eC | 过读 61 个状态 eU / eQ / eC |
+| --- | --- | --- |
+| DQ | +0.11759 / +0.08652 / +0.03107 | +0.24455 / +0.21440 / +0.03015 |
+| PQ-U | +0.14607 / +0.11662 / +0.02945 | +0.27163 / +0.24302 / +0.02861 |
+| TIE-U | +0.11435 / +0.08308 / +0.03128 | +0.24130 / +0.21094 / +0.03036 |
+| NET-U | +0.11227 / +0.08089 / +0.03139 | +0.23946 / +0.20899 / +0.03047 |
+
+来源差异仍然可见。DQ 在 MuSiQue、QASPER、Persona 上的平均质量增益误差分别为 −0.076、+0.068、+0.268。各来源均有 24 个状态。方法选择等待自然任务质量、真实成本与原生组区间。[匹配读出与来源分解](/cra/milai-experiments/v13-qrag/r1/dev72-gte-learning.json)
 
 ## 执行入口和当前结论
 
@@ -102,8 +113,19 @@ PY=/data/milai-experiments/20261116-small-memory-control/verification-env-v1/bin
 REF="$R/ref/official-musique-tune300-seed42-replay-20261126/Nov26_01-06-20_QRAG_musique"
 export PYTHONPATH="$PWD/src" HF_HOME="$R/staging/gte/hf-cache"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false
-CUDA_VISIBLE_DEVICES="${MILAI_CTRL_GPU:?use assigned controller GPU}" \
-  "$PY" tools/run_memory_control_v13_r1.py --root "$R" --ref-result "$REF/reference-result.json"
+export CUDA_VISIBLE_DEVICES="${MILAI_CTRL_GPU:?use assigned controller GPU}"
+"$PY" tools/run_memory_control_v13_r1.py --root "$R" --ref-result "$REF/reference-result.json"
 ```
 
-截至 2026-11-29 00:45，均匀 6k 拟合已关闭，结构化臂正在采集，正式 QR 等待其独占窗口。原生 QA、实际总成本、跨来源迁移及新鲜组确认结论等待相应数据。
+四臂同数据拟合的实际入口如下。它使用各方法自己的 warm parent，所有阶段的原始命令由第一阶段入口重建。在已有完整拟合目录上，该调用核对原有收据与权重。
+
+```bash
+"$PY" tools/schedule_memory_control_v13_initial.py --root "$R" --window fit \
+  --ref-result "$REF/reference-result.json" -- "$PY" tools/run_memory_control_v13_rounds.py \
+  --root "$R" --weights "$R/weights/round-models" --s1 "$R/staging/gte/s1/checkpoint" \
+  --curve "$R/rosters/curve-2048.json" --until 6000 --acquisition-seed 11 --fit-seed 11 \
+  --frozen-data --refit-only --refit-method DQ --refit-method PQ-U \
+  --refit-method TIE-U --refit-method NET-U
+```
+
+截至 2026-11-29 01:15，均匀 6k 拟合及四模型的 72 状态诊断已关闭，结构化臂正在采集，正式 QR 等待其独占窗口。原生 QA、实际总成本、跨来源迁移及新鲜组确认结论等待相应数据。

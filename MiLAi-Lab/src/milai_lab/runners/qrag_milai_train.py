@@ -444,7 +444,9 @@ def train(args):
                     if label["quality_observed"] or reader_cost is not None:
                         fitted_groups.add(f"{task['dataset']}/{task['native_group']}")
 
-                at_checkpoint = total_calls in {*QR_CHECKPOINTS, args.calls}
+                # A compatible reused trajectory can cost zero immediately after a resume.
+                # Flush only on reaching the next boundary, not again at the previous one.
+                at_checkpoint = total_calls == next_checkpoint
                 if len(episodes) >= args.batch or at_checkpoint:
                     tick = time.perf_counter()
                     actual_lr = learning_rate(args.lr, updates + 1, schedule_updates)
