@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import json
 import os
 import tempfile
 import time
@@ -183,6 +184,22 @@ def verify(root, device):
         replayed_loss = update(1)
         with torch.inference_mode():
             replayed = model.net(probe, params.utility_lambda).cpu()
+        with (root / "r1/qr-replay-attempts.jsonl").open("a") as stream:
+            print(
+                json.dumps(
+                    dict(
+                        time_ns=time.time_ns(),
+                        deterministic=torch.are_deterministic_algorithms_enabled(),
+                        reference_loss=reference_loss,
+                        restored_loss=replayed_loss,
+                        max_net_difference=float((replayed - reference_scores).abs().max()),
+                        decision_equal=replayed.argmax().item() == reference_scores.argmax().item(),
+                        checked_boundary_slices=len(at_boundary),
+                        device=device,
+                    )
+                ),
+                file=stream,
+            )
         torch.testing.assert_close(replayed, reference_scores, rtol=0, atol=0)
         if reference_loss != replayed_loss:
             raise ValueError("Next real TD update changed after restoring the full state")

@@ -154,6 +154,16 @@ def fit(args, name, data, parent, objective, scale):
             or c["probe"]
         ):
             raise RuntimeError(f"Prior fit does not match stage {name}")
+        if objective in {"tie_uniform", "net_uniform"} and (
+            c.get("utility_lambda") != args.recipe["utility_lambda"]
+            or c.get("pair_mask") != "observed_quality_future_and_immediate_cost"
+            or c.get("pair_weight") != 0.2
+            or "pair_stage_mass" not in c
+            or c["epochs"] != args.recipe["fit"]["epochs"]
+            or c["effective_batch"] != args.recipe["fit"]["effective_batch"]
+            or c["lr"] != args.recipe["fit"]["learning_rate"]
+        ):
+            raise ValueError(f"Saved matched fit has a different objective or exposure at {path}")
         if getattr(args, "cost_identity", None) is not None:
             from milai_lab.methods.control_cost_scale import require_same_host_cost_scale
 
@@ -187,6 +197,11 @@ def fit(args, name, data, parent, objective, scale):
             ["--cost-scale-report", args.cost_scale_report]
             if getattr(args, "cost_scale_report", None)
             else ["--warm-packs", args.warm / "packs"]
+        ),
+        *(
+            ["--utility-lambda", args.recipe["utility_lambda"]]
+            if objective in {"tie_uniform", "net_uniform"}
+            else []
         ),
         "--epochs",
         args.recipe["fit"]["epochs"],

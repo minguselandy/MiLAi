@@ -123,6 +123,7 @@ PYEOF
         fi
     fi
     cd "$source_dir"
+    fit_code=0
     /usr/bin/time -a -q -f '{"elapsed_seconds":%e,"cpu_user_seconds":%U,"cpu_sys_seconds":%S,"max_rss_kib":%M,"exit_code":%x}' \
         -o "$run/fit-attempts.jsonl" python3 -u train_q_rag.py envs=musique algo=pqn_e5_musique \
         "envs.data_path=$assets/musique-tune300" "algo.model.model_name=$model" \
@@ -130,7 +131,10 @@ PYEOF
         eval_episodes=300 seed=42 envs_parallel=1 max_action_length=110 \
         max_action_length_in_memory=110 +algo.pqn.hyperparams.critic_microbatch=2 \
         "logger.log_dir=$run" "+checkpoint_dir=$assets/checkpoints/$label" \
-        >> "$run/training.log" 2>&1
+        >> "$run/training.log" 2>&1 || fit_code=$?
+    if [[ "$fit_code" != 0 && "$fit_code" != 75 ]]; then
+        exit "$fit_code"
+    fi
     python3 - "$run" <<'PY'
 import json, sys
 from pathlib import Path
@@ -143,6 +147,17 @@ PY
     mapfile -t configs < <(find "$run" -mindepth 2 -maxdepth 2 -name config.yaml)
     [[ ${#configs[@]} -eq 1 ]]
     trained=$(dirname "${configs[0]}")
+    if [[ "$fit_code" == 75 ]]; then
+        python3 - "$trained/window-exit.json" "${MILAI_REF_WINDOW_END_UPDATE:?}" "${MILAI_REF_TRAIN_STATE:?}" <<'PYEOF'
+import json, sys
+from pathlib import Path
+record = json.loads(Path(sys.argv[1]).read_text())
+expected = Path(sys.argv[3])
+if record["updates"] < int(sys.argv[2]) or not expected.is_file() or not expected.samefile(record["state"]):
+    raise ValueError("Native REF did not publish the requested restart boundary")
+PYEOF
+        exit 0
+    fi
     "$project/scripts/qrag_reference.sh" evaluate "$trained" > "$run/retrieval-validation.log" 2>&1
     ;;
 initial|evaluate)
