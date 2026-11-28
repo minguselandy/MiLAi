@@ -176,7 +176,7 @@ DQ 用作本次最高分的直接监督对照。NET-U 的 6k 质量最接近 DQ�
 | NET-U | 19.17 | 35.85 | 28.71 | 27.91 | 4.34 | 1,603 | 1,592 / 2,235 |
 | PQ-A | 21.11 | 38.75 | 28.22 | 29.36 | 3.55 | 1,384 | 1,416 / 2,145 |
 
-PQ-A 相对 DQ 为 +1.82 点，原生组 95% 区间 [−0.39, +4.06]，输入节省 13.72%。NET-U 相对 DQ 为 +0.37 点，区间 [−1.25, +1.86]，输入节省 0.05%。补充查看 DEV150 原生组之外的 455 题、168 个完整开发组，PQ-A−DQ 为 +2.50 点，区间 [−0.10, +5.10]。完整 TUNE 上，PQ-A 相对历史 B1 为 +3.79 点，区间 [+0.95, +6.69]。B1 来自不同服务窗口。这里的筛选仍只使用开发组。[TUNE 完整结果](/cra/milai-experiments/v13-qrag/r1/tune605-results.json) [来源分组敏感性](/cra/milai-experiments/v13-qrag/r1/tune605-group-sensitivity.json) [TUNE 费用](/cra/milai-experiments/v13-qrag/r1/tune605-project-reader-costs.json)
+PQ-A 相对 DQ 为 +1.82 点，原生组 95% 区间 [−0.39, +4.06]，输入节省 13.72%。NET-U 相对 DQ 为 +0.37 点，区间 [−1.25, +1.86]，输入节省 0.05%。补充查看 DEV150 原生组之外的 455 题、168 个完整开发组，PQ-A−DQ 为 +2.50 点，区间 [−0.10, +5.10]。完整 TUNE 上，PQ-A 相对历史 B1 为 +3.79 点，区间 [+0.95, +6.69]。同一 TUNE605 上 PQ-A 比历史 B1 多用 18.98% 的 Reader 输入。B1 来自不同服务窗口。这里的筛选仍只使用开发组。[TUNE 完整结果](/cra/milai-experiments/v13-qrag/r1/tune605-results.json) [来源分组敏感性](/cra/milai-experiments/v13-qrag/r1/tune605-group-sensitivity.json) [TUNE 费用](/cra/milai-experiments/v13-qrag/r1/tune605-project-reader-costs.json)
 
 **入选 12k 的是 PQ-A 和 DQ。** PQ-A 在较大开发队列上同时表现出更低读取成本与更高质量点估计。DQ 提供最简单的直接结果监督对照。NET-U 与 DQ 的质量、成本仍接近，新增配对目标的任务主张尚未成立。两条路线从各自 6k 权重访问 TRAIN 状态、完成真实续跑，各追加最多 6,000 反馈曝光。12k 用同一 DEV150 轮换两个模型和 B1，另计最多 450 次评价。QR 保留其完整 6k 参照。24k 按实际 12k 学习曲线决定。16 候选部署另有独立队列和预算。[12k 冻结选择](/cra/milai-experiments/v13-qrag/r1/selection-a11-12000.json)
 

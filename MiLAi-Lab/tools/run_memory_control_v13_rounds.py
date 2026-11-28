@@ -534,8 +534,10 @@ def record_mechanism_comparison(args, tag, point):
 def evaluate_selected_point(args, tag, selection, trained):
     """Rotate the selected policies on common task blocks after all their fits close."""
     from dispatch_memory_control_v13 import dispatch, order_contract, schedule
+    from report_memory_control_v13_curves import export_cost_table
     from report_memory_control_v13_curves import point as record_point
     from report_memory_control_v13_deployment import paired_dev_contrast, summarize_run
+    from report_memory_control_v13_project_cost import aggregate
 
     baselines = selection.get("evaluation_baselines", [])
     if len(set(baselines)) != len(baselines) or not set(baselines) <= {"B1", "Frozen-GTE"}:
@@ -601,6 +603,12 @@ def evaluate_selected_point(args, tag, selection, trained):
                 output=base / "curve-points" / f"r1-{tag}-{method}-{args.until}.json",
             )
         )
+    suite.mkdir(parents=True, exist_ok=True)
+    records = [
+        json_file(base / "curve-points" / f"r1-{tag}-{method}-{args.until}.json")
+        for method in trained
+    ]
+    export_cost_table(suite, records, [rows[m] for m in baselines])
     pairs = {
         a + "_minus_" + b: paired_dev_contrast(rows[a], rows[b], 5000)
         for i, a in enumerate(rows)
@@ -637,6 +645,7 @@ def evaluate_selected_point(args, tag, selection, trained):
                 "source_strata",
             )
         }
+    write_json(suite / "project-reader-costs.json", aggregate(args.root))
     write_json(
         suite / "results.json",
         dict(
