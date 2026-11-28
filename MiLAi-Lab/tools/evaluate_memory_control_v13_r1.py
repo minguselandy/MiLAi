@@ -11,7 +11,11 @@ from statistics import fmean, median
 
 from dispatch_memory_control_v13 import dispatch, order_contract, schedule
 from milai_lab.datasets.memory_control_report import write_json
-from milai_lab.scorers.memory_control_episode_metrics import _primary_group_quality, input_result
+from milai_lab.scorers.memory_control_episode_metrics import (
+    _primary_group_quality,
+    input_result,
+    paired_comparison,
+)
 from report_memory_control_v13_curves import export_cost_table, point
 from report_memory_control_v13_deployment import paired_dev_contrast, summarize_run
 from report_memory_control_v13_project_cost import aggregate
@@ -389,6 +393,47 @@ def readout(args):
             else "frozen_candidate_transfer",
         ),
     )
+    if args.scored_objects != 8:
+        original_dir = root / "r1"
+        reference = json_file(
+            original_dir
+            / ("dev150-results.json" if args.cohort == "curve" else "tune605-results.json")
+        )["deployments"]
+        roster = json_file(root / "rosters" / f"{args.cohort}-2048.json")
+        moved = {}
+        for method, outcome in rows.items():
+            if outcome["arm"] != {
+                **reference[method]["arm"],
+                "deployment_scored_objects": args.scored_objects,
+            }:
+                raise ValueError("Candidate transfer changed the frozen actor or readout")
+            delta = paired_comparison(
+                [Path(outcome["path"])],
+                Path(reference[method]["path"]),
+                dev_roster=roster,
+                repeats=5000,
+                seed=20261125,
+            )
+            moved[method] = {
+                k: delta[k]
+                for k in (
+                    "quality_delta_points",
+                    "quality_interval_95",
+                    "reader_input_token_savings",
+                    "token_savings_interval_95",
+                    "source_strata",
+                )
+            }
+        write_json(
+            args.runs.parent / f"{args.cohort}-versus-original-candidates.json",
+            dict(
+                scored_objects=args.scored_objects,
+                baseline_scored_objects=8,
+                method_contrasts=moved,
+                training_reader_calls=0,
+                scope="Frozen deployment transfer, different measured time windows",
+            ),
+        )
     write_json(args.runs.parent / "project-reader-costs.json", aggregate(root))
     if args.cohort == "curve" and args.scored_objects == 8:
         write_json(args.runs.parent / "training-stage-costs.json", stage_costs(root, args.seed))

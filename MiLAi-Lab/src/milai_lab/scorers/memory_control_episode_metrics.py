@@ -285,18 +285,25 @@ def paired_comparison(
     repeats: int = 2000,
     seed: int = 20261118,
     allow_derived_dev_roster: bool = False,
+    dev_roster: dict[str, Any] | None = None,
     primary_comparisons: int = 1,
 ) -> dict[str, Any]:
     baseline_paths = [baseline_root] if isinstance(baseline_root, Path) else list(baseline_root)
     if not policy_roots or not baseline_paths or repeats < 1:
         raise ValueError("Provide actual policy runs and a positive bootstrap count")
     base_protocol, first_baseline = input_result(baseline_paths[0])
+    if dev_roster is not None:
+        base_protocol, first_baseline = select_dev_records(
+            base_protocol, first_baseline, dev_roster
+        )
     population = base_protocol["population"]
     v12_terminal_policy = bool(population.get("terminal_quality_failures"))
 
     def read_peer(path: Path) -> tuple[dict[int, dict[str, Any]], int | None]:
         nonlocal v12_terminal_policy
         protocol, predictions = input_result(path)
+        if dev_roster is not None:
+            protocol, predictions = select_dev_records(protocol, predictions, dev_roster)
         if protocol["population"] != population:
             peer = protocol["population"]
             if not allow_derived_dev_roster or not matching_derived_dev(population, peer):

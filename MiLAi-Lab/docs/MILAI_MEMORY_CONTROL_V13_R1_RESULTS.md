@@ -146,7 +146,7 @@ PQ-A 完整包内的定价阶段累计模拟 1,447 个候选包、5,555 条终�
 
 [同期质量与资源 CSV](MILAI_MEMORY_CONTROL_V13_R1_DEV150_6000.csv) [原生组配对区间与逐来源结果](/cra/milai-experiments/v13-qrag/r1/dev150-results.json)
 
-DQ 在本队列的宏质量最高。相对 B1 为 +3.18 点，原生组配对 95% 区间 [−1.75, +8.01]，每题 Reader 输入多 35.22%。DQ 的 Mu、QASPER 原生质量高于 B1，Persona 从 26 降至 22。NET-U 相对 DQ 为 −0.30 点，区间 [−2.85, +2.16]，输入节省仅 0.35%。NET-U 相对 TIE-U 为 +1.87 点，区间 [−1.00, +5.62]。两个新目标的自然任务优势仍未分辨。
+DQ 在本队列的宏质量最高。相对 B1 为 +3.18 点，原生组配对 95% 区间 [−1.75, +8.01]，每题 Reader 输入多 35.22%。DQ 的 Mu、QASPER 原生质量高于 B1，Persona 从 26 降至 22。NET-U 相对 DQ 为 −0.30 点，区间 [−2.85, +2.16]，输入节省仅 0.35%。NET-U 相对 TIE-U 为 +1.87 点，区间 [−1.00, +5.62]。NET-U 与 DQ 有 120/150 题生成了逐字段相同的 Reader 请求，其中 7 题的单题训练质量仍变化。已有同请求共享回复敏感性口径给出的 NET-U−DQ 质量差是 +1.24 点，区间 [−0.22, +3.00]。两个新目标的自然任务优势仍未分辨。[与 DQ 的直接配对读出](/cra/milai-experiments/v13-qrag/r1/dev150-shortlist-contrasts.json)
 
 PQ-A 相对 PQ-U 的输入 tokens 节省 15.46%，区间 [12.6%, 18.3%]，质量差 −1.11 点，区间 [−4.14, +1.59]。它在停止诊断和读取成本上的改善伴随 MuSiQue 质量下降。同 seed 的共同池单次采集支持这个条件性比较。采样效率的跨采集种子稳定性尚待专门重复。六种学习方法在本次读出均未同时达到对 B1 的质量、实际成本双重工程目标。观测成本包括 Reader 流量、控制器时间与端到端时延，完整共同货币成本仍缺测。
 
@@ -163,6 +163,8 @@ QR 的同一暴露诊断给出 55/61 过读、4/11 误停和 0.13292 的平均�
 ## 入选完整 TUNE605 的方法
 
 DQ 用作本次最高分的直接监督对照。NET-U 的 6k 质量最接近 DQ，需更大开发队列分辨同数据损失差异。PQ-A 是减少实际读取的候选，按来源检验成本收益能否保住质量。TIE-U、QR 和 PQ-U 保留本次成绩，B1、冻结 GTE 已有完整 TUNE605 实测。05:52 已登记并开始 DQ、NET-U、PQ-A 三臂完整 TUNE605，同一队列 222 个原生组，新增评价上限为 1,815 次，新增训练标签为零。TUNE605 包含这 150 个已曝光开发题。12k 名单依据完整读出另行冻结。[筛选依据](/cra/milai-experiments/v13-qrag/r1/tune605-shortlist.json) [完整 TUNE 窗口](/cra/milai-experiments/v13-qrag/r1/tune605-registration/registration.json)
+
+16 候选部署迁移已单独登记，并排在完整 TUNE605 之后。与原 8 候选比较共用八个 6k 部署、同一 DEV150 与 2,048-token 预算，保持检索前 32 个对象，只将可评分前缀从 8 增至 16。新增训练请求为 0，额外评价上限为 1,200。三来源实际冷启动菜单曾在预算下逐项检查，较短原始候选库自然返回可用前缀。[迁移决定](/cra/milai-experiments/v13-qrag/r1/candidate-transfer-16/decision.json) [菜单检查](/cra/milai-experiments/v13-qrag/r1/candidate-menu-check.json)
 
 ## 执行入口和当前结论
 

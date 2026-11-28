@@ -531,10 +531,125 @@ def record_mechanism_comparison(args, tag, point):
     write_json(output, report)
 
 
+def evaluate_selected_point(args, tag, selection, trained):
+    """Rotate the selected policies on common task blocks after all their fits close."""
+    from dispatch_memory_control_v13 import dispatch, order_contract, schedule
+    from report_memory_control_v13_curves import point as record_point
+    from report_memory_control_v13_deployment import paired_dev_contrast, summarize_run
+
+    baselines = selection.get("evaluation_baselines", [])
+    if len(set(baselines)) != len(baselines) or not set(baselines) <= {"B1", "Frozen-GTE"}:
+        raise ValueError("Unknown or repeated contemporaneous practical control")
+    base = args.root / "r1"
+    suite = base / f"policy-{tag}-{args.until}"
+    population = json_file(args.curve)
+    arms = {}
+    for method, (actor, _, _) in trained.items():
+        arms[method] = dict(
+            name=method,
+            policy="pretrained_checkpoint",
+            checkpoint=str(actor),
+            environment="qrag_milai_v13",
+            observation_protocol=args.recipe["observation"],
+            utility_lambda=args.recipe["utility_lambda"],
+            seed=args.fit_seed,
+        )
+    previous = json_file(base / "dev150-results.json")["deployments"]
+    for name in baselines:
+        arms[name] = previous[name]["arm"]
+    if len(arms) == 1:
+        method, (actor, _, _) = next(iter(trained.items()))
+        label = f"r1-{tag}-{method}-{args.until}"
+        evaluate(args, label, actor)
+        paths = {method: args.root / "eval" / label}
+    else:
+        contract = order_contract(list(arms.values()), 16, args.acquisition_seed)
+        reg = suite / "registration"
+        publish(
+            reg / "population.json",
+            dict(population, arms=list(arms.values()), v13_dispatch=contract),
+        )
+        publish(
+            reg / "registration.json",
+            dict(
+                dispatch=contract,
+                run_directories={m: m for m in arms},
+                max_reader_calls=len(arms) * len(population["tasks"]),
+                max_reader_calls_per_arm={m: len(population["tasks"]) for m in arms},
+            ),
+        )
+        publish(reg / "dispatch-schedule.json", schedule(contract, len(population["tasks"])))
+        result = dispatch(
+            Namespace(registration=reg, runs=suite / "dev", device="cuda", limit_windows=None),
+            expected_role="curve",
+        )
+        if result["status"] != "COMPLETED":
+            raise RuntimeError("Selected development window is incomplete")
+        paths = {m: suite / "dev" / m for m in arms}
+    rows = {m: summarize_run(path) for m, path in paths.items()}
+    for method, (_, rollouts, fits) in trained.items():
+        record_point(
+            Namespace(
+                evaluation=paths[method],
+                method=method,
+                calls=args.until,
+                qr=None,
+                rollouts=rollouts,
+                fits=fits,
+                acquisition_seed=args.acquisition_seed,
+                fit_seed=args.fit_seed,
+                output=base / "curve-points" / f"r1-{tag}-{method}-{args.until}.json",
+            )
+        )
+    pairs = {
+        a + "_minus_" + b: paired_dev_contrast(rows[a], rows[b], 5000)
+        for i, a in enumerate(rows)
+        for b in list(rows)[:i]
+    }
+    from milai_lab.datasets.memory_control_report import write_json
+    from milai_lab.scorers.memory_control_episode_metrics import paired_comparison
+
+    prior = (
+        previous
+        if selection["from_feedback"] == 6000
+        else json_file(base / f"policy-{tag}-{selection['from_feedback']}" / "results.json")[
+            "deployments"
+        ]
+    )
+    changes = {}
+    for method in trained:
+        if prior[method]["arm"].get("seed") != rows[method]["arm"].get("seed"):
+            continue
+        change = paired_comparison(
+            [paths[method]],
+            Path(prior[method]["path"]),
+            dev_roster=population,
+            repeats=5000,
+            seed=20261125,
+        )
+        changes[method] = {
+            k: change[k]
+            for k in (
+                "quality_delta_points",
+                "quality_interval_95",
+                "reader_input_token_savings",
+                "token_savings_interval_95",
+                "source_strata",
+            )
+        }
+    write_json(
+        suite / "results.json",
+        dict(
+            deployments=rows,
+            contrasts=pairs,
+            selection=selection,
+            quality_and_tokens_since_previous_stage=changes,
+        ),
+    )
+
+
 def selected_policy_round(args, tag, scale):
     """Advance only the declared methods, each on its own prior deployed continuation."""
-    from report_memory_control_v13_curves import point as record_point
-
     selection = json_file(args.policy_selection)
     points = args.recipe["feedback_checkpoints"]
     stage = points.index(args.until) + 1
@@ -558,6 +673,7 @@ def selected_policy_round(args, tag, scale):
     previous = points[stage - 2]
     calls = args.until - previous
     publish(base / f"selection-a{acq}-{args.until}.json", selection)
+    trained = {}
     for method in methods:
         obj = OBJECTIVES[method]
         original_pool = args.root / "collection" / f"a{acq}-{MECHANISM_POOL[method]}-{points[0]}"
@@ -602,22 +718,9 @@ def selected_policy_round(args, tag, scale):
         )
         name = f"r1-{tag}-{method}-{args.until}"
         actor = fit(args, name, dataset, parent, obj, scale)
-        if args.refit_only:
-            continue
-        evaluate(args, name, actor)
-        record_point(
-            Namespace(
-                evaluation=args.root / "eval" / name,
-                method=method,
-                calls=args.until,
-                qr=None,
-                rollouts=[*rollouts, dataset],
-                fits=[*fits, actor.parent],
-                acquisition_seed=acq,
-                fit_seed=args.fit_seed,
-                output=base / "curve-points" / (name + ".json"),
-            )
-        )
+        trained[method] = (actor, [*rollouts, dataset], [*fits, actor.parent])
+    if not args.refit_only:
+        evaluate_selected_point(args, tag, selection, trained)
 
 
 def round_matrix(args):
