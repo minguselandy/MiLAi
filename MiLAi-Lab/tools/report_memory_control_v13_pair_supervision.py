@@ -123,10 +123,89 @@ def measure(directory, packs, penalty):
     )
 
 
+def compare_pair_gradients(directory, packs):
+    """Compare the pair term on one source/group-weighted TRAIN batch at identical outputs."""
+    from milai_lab.methods.pretrained_control import PretrainedControl
+
+    fit = json.loads((directory / "run.json").read_text())
+    cfg = fit["contract"]
+    if (
+        fit["status"] != "completed"
+        or cfg["supervision_mode"] not in {"tie_uniform", "net_uniform"}
+        or cfg["input"] != str([packs])
+        or cfg["probe"]
+    ):
+        raise ValueError("Expected a closed matched-mass outcome fit on this TRAIN stage")
+    roots = TrainingRoots(SimpleNamespace(objective="paired", data=[packs]))
+    weights = cfg["source_weights"]
+    order = list(roots.epoch(random.Random(cfg["seed"]), weights))  # noqa: S311
+    source_groups = Counter(source for source, groups in roots.groups.items() for _ in groups)
+    source_mass = sum(weights[s] for s in roots.groups)
+    parent = PretrainedControl.load(Path(cfg["parent"]), device="cpu")
+    batch = order[: cfg["effective_batch"]]
+    summary = defaultdict(Counter)
+    for key, source, group in batch:
+        row = roots.row(key)
+        fraction = (
+            weights[source]
+            * len(order)
+            / (source_mass * source_groups[source] * len(roots.groups[source][group]) * len(batch))
+        )
+        with torch.no_grad():
+            quality, future = parent.score(row["online"])
+        quality.requires_grad_()
+        future.requires_grad_()
+        heads = group_weights(cfg["seed"], f"{source}/{group}")
+        direct, _ = root_loss(row, quality, future, heads, cfg["cost_scale"], pair_weight=0.0)
+        for obj in ("paired", "tie_uniform", "net_uniform"):
+            full, n = root_loss(
+                row,
+                quality,
+                future,
+                heads,
+                cfg["cost_scale"],
+                pair_weight=cfg["pair_weight"],
+                objective=obj,
+                kappa=cfg["pair_stage_mass"]["kappa"],
+                utility_lambda=cfg["utility_lambda"],
+            )
+            term = (full - direct) * fraction
+            dq, dc = torch.autograd.grad(
+                term, (quality, future), retain_graph=True, allow_unused=True
+            )
+            dest = summary[obj]
+            dest["weighted_pair_loss"] += term.item()
+            dest["valid_pairs"] += n
+            dest["quality_grad_sq"] += dq.square().sum().item() if dq is not None else 0
+            dest["normalized_future_grad_sq"] += dc.square().sum().item() if dc is not None else 0
+    for dest in summary.values():
+        for axis in ("quality", "normalized_future"):
+            dest[f"{axis}_output_gradient_l2"] = dest.pop(f"{axis}_grad_sq") ** 0.5
+    return dict(
+        parent=cfg["parent"],
+        scale=cfg["cost_scale"],
+        penalty=cfg["utility_lambda"],
+        stage_mass=cfg["pair_stage_mass"],
+        batch_roots=len(batch),
+        source_counts=Counter(s for _, s, _ in batch),
+        objectives=summary,
+        reader_calls=0,
+        optimizer_updates=0,
+        scope="First TRAIN batch, identical frozen CPU scores, weighted pair output derivatives.",
+    )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("fit", "packs", "output"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--utility-lambda", type=float, required=True)
+    parser.add_argument("--compare-matched-gradients", action="store_true")
     options = parser.parse_args()
-    write_json(options.output, measure(options.fit, options.packs, options.utility_lambda))
+    if options.compare_matched_gradients:
+        result = compare_pair_gradients(options.fit, options.packs)
+        if result["penalty"] != options.utility_lambda:
+            parser.error("Comparison penalty differs from the fitted stage")
+        write_json(options.output, result)
+    else:
+        write_json(options.output, measure(options.fit, options.packs, options.utility_lambda))

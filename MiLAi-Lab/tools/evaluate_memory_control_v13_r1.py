@@ -7,7 +7,7 @@ import gzip
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
-from statistics import fmean
+from statistics import fmean, median
 
 from dispatch_memory_control_v13 import dispatch, order_contract, schedule
 from milai_lab.datasets.memory_control_report import write_json
@@ -188,7 +188,18 @@ def stage_costs(root, seed):
         fit = json_file(directory / "run.json")
         cfg = fit["contract"]
         windows = [json_file(p) for p in (directory / "fit-windows").glob("*.json")]
+        metrics = root / "fits" / name
+        curve = [
+            json.loads(line) for line in (metrics / "curve.jsonl").read_text().splitlines() if line
+        ]
+        norms = [row["grad_norm"] for row in curve]
         fits[name] = dict(
+            preclip_full_objective_gradient=dict(
+                recorded_updates=len(norms),
+                median=median(norms),
+                maximum=max(norms),
+                above_unit_clip=sum(x > 1 for x in norms),
+            ),
             parent=cfg["parent"],
             source=cfg["input"],
             target=cfg["target"],
