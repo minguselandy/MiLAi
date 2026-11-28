@@ -135,15 +135,12 @@ def confirmation_repeat_population(
 
 def same_tune_allocation(left, right):
     """Scheduling different arms on the same frozen TUNE rows keeps the native allocation."""
+    if any(not p or (p.get("role"), p.get("v13_role")) != ("dev", "tune") for p in (left, right)):
+        return False
     if left == right:
         return True
     allocations = []
     for population in (left, right):
-        if not population or (population.get("role"), population.get("v13_role")) != (
-            "dev",
-            "tune",
-        ):
-            return False
         allocation = dict(population)
         arms = allocation.pop("arms", [])
         schedule = allocation.pop("v13_dispatch", None)
