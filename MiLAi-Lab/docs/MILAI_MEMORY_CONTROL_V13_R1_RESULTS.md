@@ -8,6 +8,8 @@
 
 正式 QR 的旧进程从首份 phase-wait 记录至交接经过 62.11 小时，当时处于模型分配之前。两次 warm 模型落盘后，持久 /cra 分区普通账户可用空间为 0，本作业实际写入账户可用物理空间约 48 GiB。QR 的原有续训写入器预留 4 GiB 物理余量。暂存和持久权重按各自挂载点计量。
 
+TRAIN 角色按实际数据库统计，MuSiQue 39,848 题、19,924 对，QASPER 2,593 题、888 篇，Persona 1,460 题、65 人。fresh 角色分别为 502/251、569/160、4,994/199 题/组，共 6,065 题、610 组。确认库此前仅检查角色计数。[角色读出](/cra/milai-experiments/v13-qrag/r1/source-role-counts.json)
+
 ## 原版 REF 完整曲线
 
 原调度依赖的终评脚本递归寻找 config.yaml，误入 retrieval/initial。R1 将训练配置定位限制到上游运行根目录，并沿用已注册初始化的 E5 路径。复用已完成的初始化读出，实际执行 best 和 final 两次原生检索评价。22:37 汇总了完整 101 个验证点和三个权重在相同 300 题上的逐题结果。[原生 REF 结果](/cra/milai-experiments/v13-qrag/ref/official-musique-tune300-seed42-replay-20261126/Nov26_01-06-20_QRAG_musique/reference-result.json)
@@ -92,7 +94,7 @@ PQ-U 在相同新增包上完成了 108 次更新、3,384 个根曝光，训练�
 
 [四份正式模型](/cra/milai-experiments/v13-qrag/weights/round-models) [拟合合同和逐步梯度](/cra/milai-experiments/v13-qrag/fits)
 
-02:18，原结构化 PQ-A 的 6k 数据关闭。两个臂共用 TRAIN 机制池和固定 π₀。PQ-A 使用原有的冻结 paired warm 采样器，PQ-U 按均匀规则选包。新增 4,000 次臂内曝光仅需 2,684 次新物理请求。新增 1,084 个根来自 972 个原生组，累计 warm 为 1,634 个根、1,416 组。两臂新增包共用 359 个根。最后 1 次额度在相容的完整包上结算，记录的未归包曝光与未知费用均为零。[主动臂收据](/cra/milai-experiments/v13-qrag/collection/a11-PQ-A-6000/progress.json)
+02:18，原结构化 PQ-A 的 6k 数据关闭。两个臂共用 TRAIN 机制池和固定 π₀。PQ-A 使用原有的冻结 paired warm 采样器，PQ-U 按均匀规则选包。新增 4,000 次臂内曝光对应本项目的 2,684 次新物理请求。该数字以已付的均匀包作为兼容复用来源，单独运行主动方法的物理费用另计。新增 1,084 个根来自 972 个原生组，累计 warm 为 1,634 个根、1,416 组。两臂新增包共用 359 个根。最后 1 次额度在相容的完整包上结算，记录的未归包曝光与未知费用均为零。[主动臂收据](/cra/milai-experiments/v13-qrag/collection/a11-PQ-A-6000/progress.json)
 
 | 新增 4k 机制阶段 | PQ-U | PQ-A |
 | --- | ---: | ---: |
@@ -123,6 +125,45 @@ PQ-A 完整包内的定价阶段累计模拟 1,447 个候选包、5,555 条终�
 
 正式 QR 于 02:28 从独立的零反馈起点开始，执行边界为 6,000，实际合同保留 24,000 次反馈与 466 次计划更新。首个 32 条主轨迹的完整 batch 在第 51 次反馈处更新，TD 损失 0.0205321，学习率 1.875×10⁻⁷，训练用时 7.60 秒。S0 的 48 次历史请求仍在原试验账目。[正式合同](/cra/milai-experiments/v13-qrag/qr-11/run.json) [正式 QR 更新记录](/cra/milai-experiments/v13-qrag/qr-11/updates)
 
+05:17，正式 QR 达到 6,000 次新请求、3,750 条主轨迹、3,203 个实际拟合原生组、118 次优化器更新。全量恢复文件为 9,782,308,721 字节，包含在线模型、280 个目标网络张量、带有 280 个参数项的 Adam 状态和随机状态。名单游标为 3,749，计划 horizon 仍为 24,000 次反馈、466 次更新。部署分数与训练结束时的保存分数一致。原三条采集路线实际新增主反馈合计 12,684 次。[QR 正式验证](/cra/milai-experiments/v13-qrag/qr-11/verified-6000.json) [恢复包](/cra/milai-experiments/v13-qrag/qr-11/resume-6000.pt)
+
+05:18，六个学习方法与 B1、冻结 GTE 共八个部署在原 DEV150 同期窗口中轮换，开发评价按方法各限 150 次，合计 1,200 次。完整队列共 54 个原生组。[注册](/cra/milai-experiments/v13-qrag/r1/dev150-registration/registration.json) [实际执行窗口](/cra/milai-experiments/v13-qrag/r1/dev150/dispatch-windows.jsonl)
+
+## 6k 同期自然 DEV150 主表
+
+2026-11-29 05:49，80 个轮换窗口全部关闭。150 题来自 25 个 MuSiQue pairs、12 篇 QASPER papers、17 个 Persona。八种方法各独立计费 150 次，三来源原生评分均完整。表中质量按百分制表示，输入与读取按每题均摊，时延包含当期模型加载的均摊时间。
+
+| 方法 | Mu 原生质量 | QASPER F1 | Persona 准确率 | 三源宏质量 | 读取数/题 | 输入 tokens/题 | p50 / p95 毫秒 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| QR | 10.54 | 31.11 | 20.00 | 20.55 | 4.69 | 1,289 | 1,589 / 1,996 |
+| DQ | 20.41 | 36.07 | 22.00 | 26.16 | 4.43 | 1,639 | 1,573 / 2,262 |
+| PQ-U | 14.67 | 35.04 | 26.00 | 25.24 | 4.45 | 1,655 | 1,538 / 2,216 |
+| PQ-A | 12.00 | 34.39 | 26.00 | 24.13 | 3.65 | 1,399 | 1,455 / 2,196 |
+| TIE-U | 14.67 | 33.30 | 24.00 | 23.99 | 4.43 | 1,642 | 1,560 / 2,256 |
+| NET-U | 18.67 | 34.91 | 24.00 | 25.86 | 4.41 | 1,633 | 1,573 / 2,251 |
+| B1 | 16.00 | 26.94 | 26.00 | 22.98 | 4.00 | 1,212 | 1,117 / 1,612 |
+| Frozen-GTE | 12.00 | 26.80 | 16.00 | 18.27 | 2.00 | 815 | 946 / 1,497 |
+
+[同期质量与资源 CSV](MILAI_MEMORY_CONTROL_V13_R1_DEV150_6000.csv) [原生组配对区间与逐来源结果](/cra/milai-experiments/v13-qrag/r1/dev150-results.json)
+
+DQ 在本队列的宏质量最高。相对 B1 为 +3.18 点，原生组配对 95% 区间 [−1.75, +8.01]，每题 Reader 输入多 35.22%。DQ 的 Mu、QASPER 原生质量高于 B1，Persona 从 26 降至 22。NET-U 相对 DQ 为 −0.30 点，区间 [−2.85, +2.16]，输入节省仅 0.35%。NET-U 相对 TIE-U 为 +1.87 点，区间 [−1.00, +5.62]。两个新目标的自然任务优势仍未分辨。
+
+PQ-A 相对 PQ-U 的输入 tokens 节省 15.46%，区间 [12.6%, 18.3%]，质量差 −1.11 点，区间 [−4.14, +1.59]。它在停止诊断和读取成本上的改善伴随 MuSiQue 质量下降。同 seed 的共同池单次采集支持这个条件性比较。采样效率的跨采集种子稳定性尚待专门重复。六种学习方法在本次读出均未同时达到对 B1 的质量、实际成本双重工程目标。观测成本包括 Reader 流量、控制器时间与端到端时延，完整共同货币成本仍缺测。
+
+自然失败实例包括 Persona 555 的 6 题，DQ 的组内准确率为 1/6，B1 为 3/6。MuSiQue 原生组 `4hop1__608132_508773_85832_745702` 的 PQ-A 得分为 0，B1 为 1。另有方向相反的组，完整来源分母和最大观测退化可从主表 JSON 回查。这些案例用于开发解释。
+
+同期 B1 和冻结 GTE 各有 150 个与此前同方案相同的请求和独立的 provider 响应。B1 宏质量相对旧读出的差为 −0.11 点，区间 [−4.62, +4.56]。冻结 GTE 差为 +0.34 点，区间 [−0.15, +1.18]。这两项噪声读出复用已付记录。[B1 重复](/cra/milai-experiments/v13-qrag/r1/dev150-noise-B1.json) [冻结 GTE 重复](/cra/milai-experiments/v13-qrag/r1/dev150-noise-Frozen-GTE.json)
+
+时延主表保留全部窗口。最初两个任务块中的 5 个臂窗口与额外 CPU 离线诊断有时间重叠，后台诊断约用 384.1 CPU 秒后退出。事后在所有方法共同排除这两个完整块，剩余 118 题上，含加载 p50 为 B1 1,117、DQ 1,594、NET-U 1,604、PQ-A 1,482 毫秒。各方法使用相同任务切片。[时段重叠](/cra/milai-experiments/v13-qrag/r1/qr-dev72-cpu-window.json) [时延敏感性](/cra/milai-experiments/v13-qrag/r1/dev150-timing-sensitivity.json)
+
+阶段一实际新增费用为 12,684 次训练请求、1,200 次评价请求，合计 13,884。加接手前的 5,104 次，全项目累计 18,988 次新请求，provider ID 数相同，未知费用为零。训练吞吐、加载以及每任务分布均见相应报告。QR 实际使用 6,741,588 输入和 430,513 输出 tokens，控制器驻留 2.803 GPU 小时，TD 拟合累计 0.540 GPU 小时。[项目账本](/cra/milai-experiments/v13-qrag/r1/project-reader-costs.json) [QR 成本](/cra/milai-experiments/v13-qrag/r1/qr-6000-training-cost.json)
+
+QR 的同一暴露诊断给出 55/61 过读、4/11 误停和 0.13292 的平均有限池 regret。标签是固定 π₀ 的续跑，QR 是在线 PQN。这个数衡量在固定比较上的部署选择，不支持同策略价值校准的解释。[六方法诊断](/cra/milai-experiments/v13-qrag/r1/dev72-6k-summary.json)
+
+## 入选完整 TUNE605 的方法
+
+DQ 用作本次最高分的直接监督对照。NET-U 的 6k 质量最接近 DQ，需更大开发队列分辨同数据损失差异。PQ-A 是减少实际读取的候选，按来源检验成本收益能否保住质量。TIE-U、QR 和 PQ-U 保留本次成绩，B1、冻结 GTE 已有完整 TUNE605 实测。05:52 已登记并开始 DQ、NET-U、PQ-A 三臂完整 TUNE605，同一队列 222 个原生组，新增评价上限为 1,815 次，新增训练标签为零。TUNE605 包含这 150 个已曝光开发题。12k 名单依据完整读出另行冻结。[筛选依据](/cra/milai-experiments/v13-qrag/r1/tune605-shortlist.json) [完整 TUNE 窗口](/cra/milai-experiments/v13-qrag/r1/tune605-registration/registration.json)
+
 ## 执行入口和当前结论
 
 以下路径相对本 R1 的 MiLAi-Lab 工作树。实验解释器为既有 verification-env-v1/bin/python。资源 owner 交接后，第一阶段入口按已登记的相同路径恢复，执行固定池、同数据拟合、QR 6k、同期 DEV150 与开发诊断。Reader 成本使用现有账本，训练、派发及评价的原始产物留在持久实验目录。两个结果目标的拟合不会增加训练 Reader 调用。
@@ -148,4 +189,4 @@ export CUDA_VISIBLE_DEVICES="${MILAI_CTRL_GPU:?use assigned controller GPU}"
   --refit-method TIE-U --refit-method NET-U
 ```
 
-截至 2026-11-29 02:45，两个 6k 机制数据包、五个 GTE 模型及对应的 CPU 诊断均已关闭。正式 QR 正在独占窗口内积累自身的终局反馈。原生 QA、实际总成本、跨来源迁移及新鲜组确认结论等待相应数据。
+截至 2026-11-29 05:52，第一阶段 6k 主表与费用已关闭，完整 TUNE605 正在执行。12k、24k、未训练预算及独立确认结论等待各自的实际结果。

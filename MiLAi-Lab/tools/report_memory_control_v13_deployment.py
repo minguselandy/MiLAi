@@ -329,6 +329,55 @@ def summarize_dev_subset(path, roster, arm, *, expected_comparison=None):
     )
 
 
+def timing_block_sensitivity(runs, omitted):
+    """Re-read common complete task blocks after a measured service or host load interval."""
+    dispatcher = runs / "dispatch-windows.jsonl"
+    events = [json.loads(line) for line in dispatcher.read_text().splitlines() if line]
+    if not events or not omitted <= {e["block"] for e in events}:
+        raise ValueError("Unknown or empty dispatch schedule")
+    selected = [e for e in events if e["block"] not in omitted]
+    arms = {e["arm"] for e in events}
+    by_method = {}
+    spans = None
+    for arm in sorted(arms):
+        included = [e for e in selected if e["arm"] == arm]
+        current_spans = [tuple(e["span"]) for e in included]
+        if not included or (spans is not None and current_spans != spans):
+            raise ValueError("Need the same nonempty complete blocks for each method")
+        spans = current_spans
+        ids = {e["slot"] for e in included}
+        directory = runs / arm
+        protocol, packets = input_result(directory)
+        pop = protocol["population"]
+        windows, partial = window_records(directory / "windows.jsonl")
+        rows = [w for w in windows if w["dispatch_slot"] in ids]
+        if partial or len(rows) != len(included) or not all(w["window_complete"] for w in rows):
+            raise ValueError("Incomplete or repeated timing window")
+        loads = [w["policy_load_ms_this_invocation"] for w in rows]
+        calls = sum(w["reader_requests_this_invocation"] for w in rows)
+        offset = sum(loads) / calls if calls and all(v is not None for v in loads) else None
+        tasks = [t for a, b in spans for t in pop["tasks"][a:b]]
+        times = [packets[t["task_id"]]["costs"].get("episode_live_readout_ms") for t in tasks]
+        known = [v for v in times if isinstance(v, (int, float))]
+        by_method[arm] = dict(
+            registered_tasks=len(times),
+            paid_requests=calls,
+            latency_ms=measured(known),
+            latency_with_amortized_load_ms=measured(
+                [v + offset for v in known] if offset is not None else []
+            ),
+            whole_window_load_ms_per_call=offset,
+            sources=dict(Counter(t["dataset"] for t in tasks)),
+        )
+    return dict(
+        omitted_task_blocks=sorted(omitted),
+        included_task_spans=spans,
+        methods=by_method,
+        additional_reader_requests=0,
+        scope="Post hoc latency sensitivity on identical complete blocks",
+    )
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("runs", nargs="+", type=Path)
@@ -341,7 +390,19 @@ if __name__ == "__main__":
         "--repeat-of", type=Path, help="First paid run of the same DEV policy and wires"
     )
     p.add_argument("--dev-roster", type=Path, help="Whole DEV groups for the comparison")
+    comparison.add_argument(
+        "--omit-timing-blocks",
+        nargs="+",
+        type=int,
+        help="One dispatcher directory, omit these full blocks for timing sensitivity",
+    )
     args = p.parse_args()
+    if args.omit_timing_blocks is not None:
+        if len(args.runs) != 1 or args.dev_roster:
+            p.error("Block sensitivity requires one interleaved run directory")
+        report = timing_block_sensitivity(args.runs[0], set(args.omit_timing_blocks))
+        args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+        raise SystemExit(0)
     if args.dev_roster and not (args.latency_baseline or args.repeat_of):
         p.error("--dev-roster requires a paired comparison")
     if args.repeat_of:
@@ -360,7 +421,10 @@ if __name__ == "__main__":
             for path in [*args.runs, args.latency_baseline]
         }
         report = paired_inline_latency(
-            args.runs, args.latency_baseline, repeats=5000, seed=20261125,
+            args.runs,
+            args.latency_baseline,
+            repeats=5000,
+            seed=20261125,
             policy_load_ms_per_task=offsets,
             dev_roster=json.loads(args.dev_roster.read_text()) if args.dev_roster else None,
         )
