@@ -36,7 +36,7 @@ def state(directory):
     return data
 
 
-def activate(root: Path, allow, *, parallel=False, reason=""):
+def activate(root: Path, allow, *, parallel=False, reason="", serial=False):
     directory = root.absolute() / "phase"
     directory.mkdir(parents=True, exist_ok=True)
     allow = sorted(set(allow))
@@ -52,6 +52,8 @@ def activate(root: Path, allow, *, parallel=False, reason=""):
             parallel=parallel,
             reason=reason,
         )
+        if serial:
+            declaration["exclusive_units"] = True
         write_json(
             directory / "managed.json", {"protocol": PROTOCOL, "root": str(directory.parent)}
         )
@@ -82,7 +84,7 @@ def phase_unit(directory, unit, *, waiting=None):
                 # can share dedicated controller cards during a fit-only phase. Mixed units execute
                 # serially under a strict resource envelope.
                 allowed = set(current["allow"])
-                shared = (
+                shared = not current.get("exclusive_units", False) and (
                     current["parallel"]
                     or (unit == "fit" and allowed == {"fit"})
                     or (unit == "reader" and allowed <= {"reader", "evaluate"})

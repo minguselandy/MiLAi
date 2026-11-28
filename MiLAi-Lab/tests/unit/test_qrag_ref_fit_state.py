@@ -44,7 +44,11 @@ def test_bound_state_rewinds_uncommitted_outputs_and_recovers_rng(tmp_path, monk
         tmp_data=[[]],
     )
     archive = tmp_path / "state.zst"
-    save(archive, cfg, agent, parallel, [[1]], 2, 24, [0.75], 0.5, 14.5)
+    monkeypatch.setenv("MILAI_REF_WINDOW_END_UPDATE", "1")
+    with pytest.raises(SystemExit) as stopped:
+        save(archive, cfg, agent, parallel, [[1]], 2, 24, [0.75], 0.5, 14.5)
+    assert stopped.value.code == 75 and (tmp_path / "window-exit.json").is_file()
+    monkeypatch.delenv("MILAI_REF_WINDOW_END_UPDATE")
     expected = [p.detach().clone() for p in critic.parameters()]
     moments = [opt.state[p]["exp_avg"].clone() for p in critic.parameters()]
     draws = (random.random(), np.random.random(), torch.rand(4))  # noqa: S311 -- RNG replay

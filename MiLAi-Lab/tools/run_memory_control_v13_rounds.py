@@ -12,6 +12,16 @@ import sys
 from argparse import Namespace
 from pathlib import Path
 
+# Loss changes and data-acquisition changes have distinct method identities.
+OBJECTIVES = {
+    "DQ": "direct",
+    "PQ-U": "paired",
+    "PQ-A": "paired",
+    "TIE-U": "tie_uniform",
+    "NET-U": "net_uniform",
+}
+MECHANISM_POOL = {"DQ": "PQ-U", "PQ-U": "PQ-U", "PQ-A": "PQ-A", "TIE-U": "PQ-U", "NET-U": "PQ-U"}
+
 
 def json_file(path):
     return json.loads(path.read_text())
@@ -577,7 +587,7 @@ def round_matrix(args):
     warm_models = {}
     prior = {}
     for method in selected:
-        objective = "direct" if method == "DQ" else "paired"
+        objective = OBJECTIVES[method]
         if objective not in warm_models:
             warm_models[objective] = fit(
                 args, f"{tag}-warm-{objective}", args.warm, args.s1, objective, scale
@@ -592,17 +602,31 @@ def round_matrix(args):
         if point > args.until:
             break
         pools = {}
-        needed = {"PQ-U" if method == "DQ" else method for method in prior}
+        needed = {MECHANISM_POOL[method] for method in prior}
         for method, mode in (("PQ-U", "uniform"), ("PQ-A", "structured")):
             if method not in needed:
                 continue
             data = args.root / "collection" / f"a{args.acquisition_seed}-{method}-{point}"
             if args.frozen_data:
+                if json_file(data / "progress.json").get("state") != "complete":
+                    raise ValueError(f"Frozen pool is still open: {data}")
                 contract = json_file(data / "round.json")
                 if (
                     contract["sampler"] != mode
                     or contract["round"] != stage
                     or contract["seed"] != args.acquisition_seed
+                    or (
+                        stage == 1
+                        and (
+                            contract["continuation_mode"] != "full_episode"
+                            or contract["continuation_policy_id"] != "pi0-fixedcontext-4"
+                            or contract["pool_seed"] != args.acquisition_seed * 100 + stage
+                            or contract["reader"] != warm_contract["reader"]
+                            or contract["dataset_run"] != warm_contract["dataset_run"]
+                            or contract["environment"] != args.recipe["environment"]
+                            or contract["observation"] != args.recipe["observation"]
+                        )
+                    )
                     or exposure(data) != calls
                 ):
                     raise ValueError(f"Incomplete or incompatible frozen source {data}")
@@ -623,16 +647,16 @@ def round_matrix(args):
             prior[method] = fit(
                 args,
                 name,
-                pools["PQ-U" if method == "DQ" else method],
+                pools[MECHANISM_POOL[method]],
                 prior[method],
-                "direct" if method == "DQ" else "paired",
+                OBJECTIVES[method],
                 scale,
             )
             if args.refit_only:
                 continue
             evaluate(args, name, prior[method])
             fits[method].append(prior[method].parent)
-            rollouts[method].append(pools["PQ-U" if method == "DQ" else method])
+            rollouts[method].append(pools[MECHANISM_POOL[method]])
             record_point(
                 Namespace(
                     evaluation=args.root / "eval" / name,
@@ -689,7 +713,7 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--refit-method",
-        choices=("DQ", "PQ-U", "PQ-A"),
+        choices=tuple(OBJECTIVES),
         action="append",
         help="Limit frozen-data repeat fitting to preselected methods",
     )
@@ -704,6 +728,8 @@ if __name__ == "__main__":
         parser.error("A partial method matrix requires immutable frozen acquisition data")
     if args.refit_method and len(set(args.refit_method)) != len(args.refit_method):
         parser.error("Specify each repeated method only once")
+    if args.until > 6000 and {"TIE-U", "NET-U"}.intersection(args.refit_method or ()):
+        parser.error("New objectives on the common frozen pool are registered through 6k")
     args.recipe = json_file(args.config)
     controls = [args.recipe["warm_feedback_calls"], *args.recipe["feedback_checkpoints"]]
     if (

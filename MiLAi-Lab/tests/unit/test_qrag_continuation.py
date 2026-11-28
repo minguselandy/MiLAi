@@ -215,7 +215,8 @@ def test_shared_warm_and_peer_aliases_quote_and_charge_each_measurement_once(tmp
     assert restored.quote(jobs[:1], [(other_seed, True)])["expected_new_requests"] == 1
 
 
-def test_12k_resume_preserves_actor_target_optimizer_and_rng(tmp_path, monkeypatch):
+@pytest.mark.parametrize("boundary", [6000, 12000])
+def test_resume_preserves_actor_target_optimizer_and_rng(tmp_path, monkeypatch, boundary):
     torch = pytest.importorskip("torch")
     from milai_lab.datasets.memory_control_report import read_json, write_json
     from milai_lab.runners import qrag_resume
@@ -241,12 +242,12 @@ def test_12k_resume_preserves_actor_target_optimizer_and_rng(tmp_path, monkeypat
     with torch.no_grad():
         target.weight.lerp_(model.weight, 0.5)
     run = tmp_path
-    checkpoint = tmp_path / "checkpoint-12000"
+    checkpoint = tmp_path / f"checkpoint-{boundary}"
     checkpoint.mkdir()
     online = {"features": [1.0, 2.0]}
     payload = {"transitions": [{"online": online}]}
     write_gzip(tmp_path / "receipt.json.gz", payload)
-    binding = dict(calls=12000, optimizer_updates=1, dataset_run_id="train", fitted_groups=["g"])
+    binding = dict(calls=boundary, optimizer_updates=1, dataset_run_id="train", fitted_groups=["g"])
     probe = dict(
         receipt_id="receipt",
         utility_lambda=0.05,
@@ -258,11 +259,11 @@ def test_12k_resume_preserves_actor_target_optimizer_and_rng(tmp_path, monkeypat
     write_json(checkpoint / "score_probe.json", probe)
     contract = {"dataset_run_id": "train"}
     monkeypatch.setattr(qrag_resume, "free_bytes", lambda _: 3 * 1024**3)
-    qrag_resume.save_resume(run, checkpoint, model, target, optimizer, contract)
-    assert not (run / "resume-12000.pt").exists()
+    qrag_resume.save_resume(run, checkpoint, model, target, optimizer, contract, calls=boundary)
+    assert not (run / f"resume-{boundary}.pt").exists()
     assert read_json(run / "resume-storage.json")["status"] == "replay_required_insufficient_space"
     monkeypatch.setattr(qrag_resume, "free_bytes", lambda _: 8 * 1024**3)
-    qrag_resume.save_resume(run, checkpoint, model, target, optimizer, contract)
+    qrag_resume.save_resume(run, checkpoint, model, target, optimizer, contract, calls=boundary)
     noise = torch.rand(2)
     take_step(model, optimizer, noise)
     restored, restored_target = TinyControl(), TinyControl()
@@ -270,7 +271,14 @@ def test_12k_resume_preserves_actor_target_optimizer_and_rng(tmp_path, monkeypat
     receipts = SimpleNamespace(path=lambda _: tmp_path / "receipt.json.gz")
     assert (
         qrag_resume.restore_resume(
-            run, checkpoint, restored, restored_target, restored_opt, contract, receipts
+            run,
+            checkpoint,
+            restored,
+            restored_target,
+            restored_opt,
+            contract,
+            receipts,
+            calls=boundary,
         )
         == binding
     )
@@ -458,3 +466,51 @@ def test_interrupted_paid_feedback_keeps_confirmed_charge_and_unknown_quality(tm
     unknown = read_gzip(receipts.path("uncertain"))
     assert known["actual_requests"] == 1 and known["ledger_after"] == 5 and "grade" not in known
     assert unknown["actual_requests"] is None and unknown["feedback_exposure"] == 1
+
+
+def test_r1_window_opens_before_reference_result_and_holds_native_lock(tmp_path, monkeypatch):
+    import fcntl
+    import sys
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    from milai_lab.datasets.memory_control_report import write_json
+    from milai_lab.runners.control_policy_iteration import write_gzip
+    from milai_lab.runners.v13_phase import state
+    from schedule_memory_control_v13_initial import run_window
+
+    ref_run = tmp_path / "ref/native/seed"
+    ref_run.mkdir(parents=True)
+    (ref_run / "config.yaml").touch()
+    (tmp_path / "weights/s1/checkpoint").mkdir(parents=True)
+    (tmp_path / "weights/s1/checkpoint/control.pt").touch()
+    write_json(tmp_path / "weights/s1/run.json", {"status": "completed"})
+    write_json(tmp_path / "warm-11/round.json", {"round": 0})
+    write_gzip(tmp_path / "warm-11/receipts/known.json.gz", {"feedback_exposure": 2000})
+    write_json(tmp_path / "frozen-host-cost-scale.json", {"scale": 1912})
+    probe = """
+import fcntl, json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+assert json.loads((root / 'phase/phase.json').read_text())['allow'] == ['pq']
+with (root / 'ref/native/.native-fit.lock').open('a') as native:
+    try:
+        fcntl.flock(native, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        (root / 'worker-finished').touch()
+    else:
+        raise RuntimeError('REF was admitted inside the project window')
+"""
+    args = SimpleNamespace(
+        ref_result=ref_run / "reference-result.json",
+        window="pq",
+        worker=[sys.executable, "-c", probe, str(tmp_path)],
+        attach_pq_pid=None,
+    )
+    run_window(args, tmp_path)
+    assert (tmp_path / "worker-finished").exists()
+    assert not args.ref_result.exists()
+    assert state(tmp_path / "phase")["allow"] == []
+    with (ref_run.parent / ".native-fit.lock").open("a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with pytest.raises(BlockingIOError):
+            run_window(args, tmp_path)

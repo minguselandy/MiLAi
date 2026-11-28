@@ -20,6 +20,18 @@ export TORCHINDUCTOR_CACHE_DIR="$assets/cache/torchinductor"
 export TRITON_CACHE_DIR="$assets/cache/triton"
 export PYTHONPATH="$project/scripts${PYTHONPATH:+:$PYTHONPATH}"
 
+# All native training and retrieval jobs share the serial project handoff. Recursive
+# train -> evaluate retains the same open file description through the shell.
+if [[ ${1:-} =~ ^(train|resume|initial|evaluate)$ ]]; then
+    mkdir -p "$result_dir"
+    resource="$result_dir/.native-resource.lock"
+    if [[ ! "${MILAI_REF_RESOURCE_FD:-}" =~ ^[0-9]+$ || ! "/proc/self/fd/${MILAI_REF_RESOURCE_FD:-}" -ef "$resource" ]]; then
+        exec {MILAI_REF_RESOURCE_FD}>"$resource"
+        export MILAI_REF_RESOURCE_FD
+    fi
+    flock -n "$MILAI_REF_RESOURCE_FD" || { echo "A V13 resource window is active" >&2; exit 1; }
+fi
+
 case "${1:-}" in
 prepare)
     mkdir -p "$experiment/reference" "$result_dir" "$model" "$assets/musique"
@@ -128,11 +140,17 @@ total = {key: sum(row[key] for row in rows) for key in ("elapsed_seconds", "cpu_
 total.update(max_rss_kib=max(row["max_rss_kib"] for row in rows), exit_code=rows[-1]["exit_code"], measured_attempts=len(rows))
 (run / "fit-resource.json").write_text(json.dumps(total) + "\n")
 PY
-    trained=$(dirname "$(find "$run" -name config.yaml -print -quit)")
+    mapfile -t configs < <(find "$run" -mindepth 2 -maxdepth 2 -name config.yaml)
+    [[ ${#configs[@]} -eq 1 ]]
+    trained=$(dirname "${configs[0]}")
     "$project/scripts/qrag_reference.sh" evaluate "$trained" > "$run/retrieval-validation.log" 2>&1
     ;;
 initial|evaluate)
     trained=$(realpath "${2:?provide upstream run directory containing config.yaml}")
+    if [[ -z "${MILAI_REF_BASE:-}" && -f "$trained/retrieval/initial/actor-binding.json" ]]; then
+        # Reopen the exact registered base when an early initial readout used a staged alias.
+        model=$(python3 -c 'from pathlib import Path; import json,sys; print(Path(json.loads(Path(sys.argv[1]).read_text())["base"]).parent)' "$trained/retrieval/initial/actor-binding.json")
+    fi
     exec {evaluation_lock}>"$trained/.retrieval-evaluation.lock"
     flock "$evaluation_lock"
     # Old single-actor summaries do not close the three-actor retrieval contrast.

@@ -85,6 +85,7 @@ def action_counts(packet):
             return None
         if choice["kind"] == "HANDOFF":
             counts["handoffs"] += 1
+            counts["reads_before_handoff"] = counts["reads"]
         if choice["kind"] != "READ" or not (step.get("result") or {}).get("ok", False):
             continue
         index = choice["parameters"]["index"]
@@ -123,6 +124,9 @@ def packet_measurements(arm, pop, episodes, load_per_attempt):
             "read_operation_wall_ms",
             "reader_client_wall_ms",
             "episode_live_readout_ms",
+            "scored_read_objects",
+            "encoder_padded_tokens",
+            "used_material_tokens",
             "encoder_input_tokens",
             "encoder_forwards",
         ):

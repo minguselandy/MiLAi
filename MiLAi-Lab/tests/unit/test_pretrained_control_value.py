@@ -117,3 +117,87 @@ def test_group_first_schedule_preserves_small_sources_until_late_updates():
     for i in range(4):
         quarter = order[i * len(order) // 4 : (i + 1) * len(order) // 4]
         assert {source for _, source, _ in quarter} == set(weights)
+
+
+def test_matched_objectives_share_masks_ties_and_scale():
+    torch = pytest.importorskip("torch")
+    from milai_lab.methods.control_numeric import (
+        ACTION_FIELDS,
+        NUMERIC_SCHEMA,
+        STATE_WIDTH,
+        masked,
+        material_units,
+    )
+    from milai_lab.methods.pretrained_objective import root_loss
+
+    row = outcomes()
+    a, b, _ = row["outcomes"]
+    a.update(immediate_cost=60, reader_quality=0.3)
+    b.update(immediate_cost=0, future_cost_observed=True, future_cost=20)
+    online = row["online"]
+    for action, kind in zip(online["actions"], ["READ", "HANDOFF", "READ"], strict=True):
+        action["kind"] = kind
+    features = [None] * len(ACTION_FIELDS)
+    features[ACTION_FIELDS.index("incremental_tokens")] = material_units(50)
+    features[ACTION_FIELDS.index("cost_exact")] = 1.0
+    online["control_numeric"] = dict(
+        schema=NUMERIC_SCHEMA, state=[0.0] * STATE_WIDTH, actions=[masked(features)] * 3
+    )
+    quality = torch.tensor([[0.7] * 4, [0.5] * 4, [0.9] * 4], requires_grad=True)
+    future = torch.tensor([[2.0] * 4, [0.1] * 4, [0.2] * 4], requires_grad=True)
+
+    def loss(mode, penalty=0.05, weight=0.2):
+        return root_loss(
+            row,
+            quality,
+            future,
+            [1] * 4,
+            100.0,
+            pair_weight=weight,
+            objective=mode,
+            kappa=0.4,
+            utility_lambda=penalty,
+        )
+
+    direct, _ = loss("direct", weight=0.0)
+    pq, _ = loss("paired")
+    tie, count = loss("tie_uniform")
+    assert count == 1
+    torch.testing.assert_close(pq, direct)
+    assert torch.autograd.grad(tie - direct, quality)[0][0].min() > 0
+    torch.testing.assert_close(loss("net_uniform", penalty=0.0)[0], tie)
+    net, _ = loss("net_uniform")
+    # Predicted and measured immediate costs are independent inputs to the two axes.
+    residual = 0.2 - 0.05 * ((2.0 - 0.1 + 0.5) - (100 + 60 - 20) / 100)
+    assert (net - direct).item() == pytest.approx(0.2 * 0.4 * residual**2 / 2, abs=1e-7)
+    b.update(future_cost=None, future_cost_observed=False)
+    masked_net, n = loss("net_uniform")
+    assert n == 0
+    dq, _ = loss("direct", weight=0.0)
+    torch.testing.assert_close(masked_net, dq)
+    assert torch.autograd.grad(masked_net, quality)[0][1].abs().min() > 0
+    assert torch.autograd.grad(dq, future)[0][1].abs().max() == 0
+
+
+def test_stage_mass_native_group_and_partial_batch():
+    from types import SimpleNamespace
+
+    pytest.importorskip("torch")
+    from milai_lab.runners.pretrained_control_train import stage_pair_mass
+
+    def row(k):
+        result = outcomes()
+        a, b, _ = result["outcomes"]
+        a.update(immediate_cost=10, reader_quality=0.3 if k == 0 else 0.8)
+        b.update(immediate_cost=0, future_cost=20, future_cost_observed=k != 2)
+        return result
+
+    roots = SimpleNamespace(row=row, epoch=lambda *_: [(0, "s", "g"), (1, "s", "g"), (2, "s", "h")])
+    values = stage_pair_mass(roots, {"s": 1.0}, 3, 1, 11, 2)
+    assert values["unique_quality_pairs"] == 3 and values["unique_common_pairs"] == 2
+    assert values["kappa"] == pytest.approx(0.5)
+    assert values["weighted_old_mass"] == pytest.approx(3 / 8)
+    roots.epoch = lambda *_: [(2, "s", "h")]
+    assert stage_pair_mass(roots, {"s": 1.0}, 1, 1, 11, 2)["kappa"] is None
+    roots.epoch = lambda *_: [(0, "s", "g")]
+    assert stage_pair_mass(roots, {"s": 1.0}, 1, 1, 11, 2)["status"] == "zero_reference_mass"

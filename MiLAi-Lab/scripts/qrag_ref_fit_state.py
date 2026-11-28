@@ -76,6 +76,14 @@ def save(path, cfg, agent, parallel, states, next_it, step, rewards, best, elaps
         if old != retained:
             old.unlink()
     print(f"[REF state] saved {updates} updates, {path.stat().st_size} bytes", flush=True)
+    # A finite resource window may exit only after the native resume payload is durable.
+    stop_at = os.environ.get("MILAI_REF_WINDOW_END_UPDATE")
+    if stop_at and updates >= int(stop_at):
+        (run / "window-exit.json").write_text(json.dumps({
+            "updates": updates, "state": str(path), "next_iteration": next_it,
+            "time_ns": time.time_ns(),
+        }) + "\n")
+        raise SystemExit(75)
 
 
 def restore(path, cfg, agent, parallel, *, rewind_outputs=True):

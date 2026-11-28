@@ -218,7 +218,27 @@ def validate_dev_family(paths, *, final=False, tune_subset=None):
                 or contract.get("probe")
             ):
                 raise ValueError("Fit seed or measured checkpoint provenance differs")
-            if final and contract["supervision_mode"] not in {"paired", "direct"}:
+            outcome = contract["supervision_mode"]
+            if outcome in {"tie_uniform", "net_uniform"}:
+                mass = contract.get("pair_stage_mass", {})
+                if (
+                    contract.get("pair_mask") != "observed_quality_future_and_immediate_cost"
+                    or "weighted_unit_mass" not in mass
+                    or "weighted_old_mass" not in mass
+                    or "kappa" not in mass
+                ):
+                    raise ValueError("Matched outcome fit lacks its stage coefficient contract")
+                unit = mass["weighted_unit_mass"]
+                expected = mass["weighted_old_mass"] / unit if unit else None
+                if mass["kappa"] != expected:
+                    raise ValueError("Matched coefficient disagrees with the fitted stage")
+                recipe.update(
+                    pair_mask=contract["pair_mask"],
+                    training_lambda=contract["utility_lambda"],
+                    cost_scale=contract["cost_scale"],
+                    pair_normalizer="stage_train_weighted_mass",
+                )
+            if final and outcome not in {"paired", "direct", "tie_uniform", "net_uniform"}:
                 raise ValueError("Final seed fits must be trained on actual terminal outcomes")
             backbones.add(str(Path(read(ckpt / "controller.json")["backbone"]).resolve()))
             recipe.update(objective=contract["supervision_mode"])

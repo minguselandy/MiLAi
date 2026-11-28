@@ -8,6 +8,10 @@ import random
 import torch
 from torch.nn import functional as F
 
+from milai_lab.methods.control_numeric import numeric_rows, preflight_tokens
+
+MATCHED = {"tie_uniform", "net_uniform"}
+
 
 def group_weights(seed, group):
     rng = random.Random()  # noqa: S311
@@ -25,7 +29,30 @@ def group_weights(seed, group):
     return weights
 
 
-def root_loss(row, quality, future, weights, cost_scale, *, pair_weight):
+def observed_pairs(row, measured, *, common):
+    for a, b in row["comparisons"]:
+        if not all(k in measured and measured[k]["quality_observed"] for k in (a, b)):
+            continue
+        if common and not all(
+            measured[k]["future_cost_observed"] and measured[k].get("immediate_cost") is not None
+            for k in (a, b)
+        ):
+            continue
+        yield a, b, measured[a]["reader_quality"] - measured[b]["reader_quality"]
+
+
+def root_loss(
+    row,
+    quality,
+    future,
+    weights,
+    cost_scale,
+    *,
+    pair_weight,
+    objective="paired",
+    kappa=None,
+    utility_lambda=0.05,
+):
     ids = [a["id"] for a in row["online"]["actions"]]
     if len(ids) != len(set(ids)) or row["split_role"] != "train":
         raise ValueError("Expected a unique legal TRAIN menu")
@@ -67,15 +94,35 @@ def root_loss(row, quality, future, weights, cost_scale, *, pair_weight):
         actual = values.new_tensor(y)[:, None].expand(-1, 4) / scale
         losses += coefficient * F.smooth_l1_loss(values[list(ix)], actual, reduction="none").mean(0)
     differences = []
-    for a, b in row["comparisons"]:
-        if all(k in measured and measured[k]["quality_observed"] for k in (a, b)):
-            delta = measured[a]["reader_quality"] - measured[b]["reader_quality"]
-            estimate = quality[ids.index(a)] - quality[ids.index(b)]
-            # Continuous reliability weight around near ties.
-            differences.append(
-                min(1.0, abs(delta) / 0.05)
-                * F.smooth_l1_loss(estimate, torch.full_like(estimate, delta), reduction="none")
+    indices = {key: i for i, key in enumerate(ids)}
+    features = None
+    matched = objective in MATCHED
+    for a, b, delta in observed_pairs(row, measured, common=matched):
+        ia, ib = indices[a], indices[b]
+        estimate = quality[ia] - quality[ib]
+        weight = min(1.0, abs(delta) / 0.05)
+        if matched:
+            if kappa is None:
+                raise ValueError("Common observed comparison requires a stage coefficient")
+            weight = kappa
+        if objective == "net_uniform" and utility_lambda:
+            if features is None:
+                _, features = numeric_rows(row["online"])
+            actions = row["online"]["actions"]
+            first = preflight_tokens(actions[ia], features[ia]) - preflight_tokens(
+                actions[ib], features[ib]
             )
+            actual = (
+                measured[a]["future_cost"]
+                + measured[a]["immediate_cost"]
+                - measured[b]["future_cost"]
+                - measured[b]["immediate_cost"]
+            )
+            estimate = estimate - utility_lambda * (future[ia] - future[ib] + first / cost_scale)
+            delta -= utility_lambda * actual / cost_scale
+        differences.append(
+            weight * F.smooth_l1_loss(estimate, torch.full_like(estimate, delta), reduction="none")
+        )
     if differences:
         losses += pair_weight * torch.stack(differences).mean(0)
     return losses @ head_weights, len(differences)

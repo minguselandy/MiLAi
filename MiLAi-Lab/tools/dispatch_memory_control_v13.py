@@ -141,14 +141,21 @@ def measured_overhead(runs, reg):
     }
 
 
-def dispatch(args, *, evaluator=evaluate_window, dataset_factory=MemoryControlDataset):
+def dispatch(
+    args,
+    *,
+    evaluator=evaluate_window,
+    dataset_factory=MemoryControlDataset,
+    expected_role="confirm_fresh",
+):
     pop_path = args.registration / "population.json"
     pop = json.loads(pop_path.read_text())
     reg = json.loads((args.registration / "registration.json").read_text())
     order = json.loads((args.registration / "dispatch-schedule.json").read_text())
     contract = pop.get("v13_dispatch")
     if (
-        pop.get("v13_role") != "confirm_fresh"
+        pop.get("v13_role") != expected_role
+        or (expected_role in {"curve", "tune"} and pop.get("role") != "dev")
         or not contract
         or contract != reg.get("dispatch")
         or order != schedule(contract, len(pop["tasks"]))

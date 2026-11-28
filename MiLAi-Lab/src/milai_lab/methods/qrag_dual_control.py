@@ -181,6 +181,9 @@ class QragPolicy:
 
     @torch.inference_mode()
     def choose(self, state, actions):
+        self.model.counters["scored_read_objects"] += len({
+            a.parameters["index"] for a in actions if a.kind == "READ"
+        })
         logits = self.model.net(control_input(state, actions), self.penalty)
         if self.generator is None:
             index = logits.argmax().item()

@@ -1,4 +1,4 @@
-"""Storage-aware, exact 12k QR continuation state."""
+"""Storage-aware, exact feedback-boundary QR continuation state."""
 
 from __future__ import annotations
 
@@ -26,8 +26,11 @@ def free_bytes(path):
     return info.f_frsize * blocks
 
 
-def save_resume(run, checkpoint, model, target, optimizer, contract):
-    path = run / "resume-12000.pt"
+def save_resume(run, checkpoint, model, target, optimizer, contract, *, calls=12000):
+    training = read_json(checkpoint / "training.json")
+    if training["calls"] != calls:
+        raise ValueError("QR actor does not match the resume boundary")
+    path = run / f"resume-{calls}.pt"
     if path.exists():
         return
     part = path.with_suffix(".part")
@@ -35,7 +38,7 @@ def save_resume(run, checkpoint, model, target, optimizer, contract):
     payload = dict(
         format="qrag_milai_online_resume_v1",
         contract=contract,
-        training=read_json(checkpoint / "training.json"),
+        training=training,
         architecture=read_json(checkpoint / "controller.json"),
         probe=read_json(checkpoint / "score_probe.json"),
         target=target.state_dict(),
@@ -51,6 +54,7 @@ def save_resume(run, checkpoint, model, target, optimizer, contract):
         payload["actor"] = actor
         required += actor_size
     info = dict(
+        calls=calls,
         estimated_bytes=required,
         initial_free_bytes=available,
         reserve_bytes=reserve,
@@ -94,8 +98,8 @@ def save_resume(run, checkpoint, model, target, optimizer, contract):
     write_json(run / "resume-storage.json", dict(info, status="saved", bytes=path.stat().st_size))
 
 
-def restore_resume(run, directory, model, target, optimizer, contract, receipts):
-    path = run / "resume-12000.pt"
+def restore_resume(run, directory, model, target, optimizer, contract, receipts, *, calls=12000):
+    path = run / f"resume-{calls}.pt"
     if not path.is_file():
         return None
     saved = torch.load(path, map_location="cpu", mmap=True, weights_only=True)
@@ -103,7 +107,7 @@ def restore_resume(run, directory, model, target, optimizer, contract, receipts)
     if (
         saved["format"] != "qrag_milai_online_resume_v1"
         or saved["contract"] != contract
-        or binding["calls"] != 12000
+        or binding["calls"] != calls
         or not binding["fitted_groups"]
         or binding["dataset_run_id"] != contract["dataset_run_id"]
     ):
@@ -129,7 +133,9 @@ def restore_resume(run, directory, model, target, optimizer, contract, receipts)
             ("score_probe", "probe"),
         )
     ):
-        raise ValueError("Restored QR state does not match the registered 12k evaluation actor")
+        raise ValueError(
+            "Restored QR state does not match the registered boundary evaluation actor"
+        )
     actor = (
         saved["actor"]
         if "actor" in saved
@@ -139,7 +145,7 @@ def restore_resume(run, directory, model, target, optimizer, contract, receipts)
     target.load_state_dict(saved["target"])
     steps = [int(item["step"]) for item in saved["optimizer"]["state"].values() if "step" in item]
     if not steps or max(steps) != binding["optimizer_updates"]:
-        raise ValueError("Stored Adam step differs from the registered 12k update")
+        raise ValueError("Adam step differs from the registered boundary update")
     optimizer.load_state_dict(saved["optimizer"])
     probe = saved["probe"]
     from milai_lab.runners.control_policy_iteration import read_gzip

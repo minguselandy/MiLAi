@@ -32,7 +32,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--seed", type=int, default=11)
-    p.add_argument("--calls", type=int, choices=(12000, 24000), default=12000)
+    p.add_argument("--calls", type=int, choices=(6000, 12000, 24000), default=12000)
     args = p.parse_args()
     root = args.root.resolve()
     report = root / "frozen-host-cost-scale.json"

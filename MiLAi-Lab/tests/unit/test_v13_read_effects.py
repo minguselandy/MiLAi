@@ -240,3 +240,31 @@ def test_strict_grain_accounts_for_object_loss_before_subgroup_quality():
         "unobserved"
     ]
     assert unseen["tasks"] == 2 and unseen["fixed_minus_learned_quality_points"] is None
+
+
+def test_extreme_legal_level_preserves_singletons_and_handoff():
+    from types import SimpleNamespace
+
+    from milai_lab.methods.memory_control import MemoryAction
+    from milai_lab.runners.memory_control_episode import PolicyMenu
+
+    offered = [
+        MemoryAction("r0", "READ", "", {"index": 0}),
+        MemoryAction("c1", "READ", "", {"index": 1, "expand_context": True}),
+        MemoryAction("r2", "READ", "", {"index": 2}),
+        MemoryAction("c2", "READ", "", {"index": 2, "expand_context": True}),
+        MemoryAction("h", "HANDOFF", ""),
+    ]
+    policy = SimpleNamespace(choose=lambda _, actions: [a.id for a in actions])
+    assert PolicyMenu(policy, precision="lowest_available").choose(None, offered) == [
+        "r0",
+        "c1",
+        "r2",
+        "h",
+    ]
+    assert PolicyMenu(policy, precision="highest_available").choose(None, offered) == [
+        "r0",
+        "c1",
+        "c2",
+        "h",
+    ]

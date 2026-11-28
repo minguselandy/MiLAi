@@ -16,10 +16,9 @@ from torch.utils.checkpoint import checkpoint
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 from milai_lab.methods.control_numeric import (
-    ACTION_FIELDS,
     ACTION_WIDTH,
-    MATERIAL_UNIT,
     numeric_rows,
+    preflight_tokens,
 )
 from milai_lab.methods.control_observation import control_input
 from milai_lab.methods.control_state_text import control_sequences
@@ -137,16 +136,10 @@ class PretrainedControl(nn.Module):
         if not utility_lambda:
             return quality
         _, features = numeric_rows(online)
-        i = ACTION_FIELDS.index("incremental_tokens")
-        exact = ACTION_FIELDS.index("cost_exact")
-        immediate = []
-        for row, action in zip(features, online["actions"], strict=True):
-            if action["kind"] == "HANDOFF":
-                immediate.append(0.0)
-            elif row[i + len(ACTION_FIELDS)] and row[exact]:
-                immediate.append(row[i] * MATERIAL_UNIT / self.cost_scale)
-            else:
-                raise ValueError("Cost-aware policy requires exact Host READ preflight")
+        immediate = [
+            preflight_tokens(action, row) / self.cost_scale
+            for row, action in zip(features, online["actions"], strict=True)
+        ]
         return quality - utility_lambda * (future + future.new_tensor(immediate)[:, None])
 
     def save(self, directory: Path, *, completion=None):
@@ -193,6 +186,9 @@ class PretrainedPolicy:
 
     @torch.inference_mode()
     def choose(self, state: MemoryControlState, actions: list[MemoryAction]) -> str:
+        self.model.counters["scored_read_objects"] += len({
+            a.parameters["index"] for a in actions if a.kind == "READ"
+        })
         values = self.model.net_values(control_input(state, actions), self.utility_lambda)
         return actions[values.mean(dim=1).argmax().item()].id
 
@@ -227,6 +223,7 @@ class NativeRelevancePolicy:
         if not seen:
             return next(a.id for a in actions if a.kind == "HANDOFF")
         options = list(seen.values())
+        self.model.counters["scored_read_objects"] += len(options)
         question = obs["task"]["request"]
         logits = []
         with torch.autocast(

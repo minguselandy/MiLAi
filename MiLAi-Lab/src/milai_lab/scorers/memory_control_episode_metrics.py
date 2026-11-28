@@ -787,7 +787,7 @@ def paired_budget_response_metrics(
 
 def cold_level_coverage(population, reference, level, fixed=None):
     """Audit the fixed-level mask on the observed first menu after the common SEARCH."""
-    if level not in {"R2", "R3_only"}:
+    if level not in {"R2", "R3_only", "lowest_available", "highest_available"}:
         raise ValueError("Expected a strict READ level")
     counts = defaultdict(Counter)
     groups = defaultdict(list)
@@ -814,6 +814,37 @@ def cold_level_coverage(population, reference, level, fixed=None):
             allowed = {
                 p["index"] for p in reads if bool(p.get("expand_context")) == (level == "R3_only")
             }
+            if level in {"lowest_available", "highest_available"}:
+                allowed = full
+            if fixed is not None:
+                left = next((a for a in menu if a["id"] == first["selected"]), {})
+                right = next((a for a in menu if a["id"] == peer[0]["selected"]), {})
+                if (
+                    left.get("kind") == right.get("kind") == "READ"
+                    and left["parameters"]["index"] == right["parameters"]["index"]
+                    and bool(left["parameters"].get("expand_context"))
+                    != bool(right["parameters"].get("expand_context"))
+                ):
+                    counts[source]["same_object_different_first_level"] += 1
+                    if reference[tid].get("reader_wire") and fixed[tid].get("reader_wire"):
+                        counts[source]["different_first_level_same_wire"] += int(
+                            _same_reader_wire(reference[tid], fixed[tid])
+                        )
+            paths = [("reference", trace)]
+            if fixed is not None:
+                paths.append(("fixed", peer))
+            for label, steps in paths:
+                for step in steps:
+                    levels = defaultdict(set)
+                    for act in step.get("actions", []):
+                        if act["kind"] == "READ":
+                            levels[act["parameters"]["index"]].add(
+                                bool(act["parameters"].get("expand_context"))
+                            )
+                    counts[source][label + "_menu_object_opportunities"] += len(levels)
+                    counts[source][label + "_menu_objects_with_both_levels"] += sum(
+                        len(x) == 2 for x in levels.values()
+                    )
             if not full:
                 category = "no_read_before_mask"
             elif not allowed:
@@ -875,7 +906,7 @@ def paired_level_response_metrics(
     level = constrained.get("precision")
     if (
         reference_protocol["population"]["role"] != "dev"
-        or level not in {"R2", "R3_only"}
+        or level not in {"R2", "R3_only", "lowest_available", "highest_available"}
         or base.get("precision", "learned") != "learned"
         or constrained != {**base, "precision": level}
         or reference_protocol["population"] != fixed_protocol["population"]

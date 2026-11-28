@@ -1,0 +1,64 @@
+# MiLAi V13-R1 实验结果
+
+## 2026-11-28 接手与费用
+
+北京时间 22:24 接手 V13。原生 REF 训练已正常退出，优化器记录至 10,000。旧调度器、12k 轮次驱动和 QR 训练、读出进程仍在等待。主均匀臂当时没有正式新增包，QR 正式收据为零。R1 从 V13 工作树建立独立分支，使用原有实验目录、S1、warm、角色表、模型和 Reader 服务。训练资源为 GPU2/3 的两张 A100 40 GB，既有 Reader 常驻 GPU0/1。实验按串行窗口执行。下载和新增模型、收据均位于 /cra。使用既有数据别名，实验内容校验关闭 SHA。
+
+校验 PID、命令行、所属目录和收据后退出旧的无限期调度和超出第一阶段预算的队列。旧均匀子进程随驱动退出，在零新增收据处从相同协议接续。22:33 在完整包及 Reader lease 释放处交接。77 个包、269 次新增，累计项目账本 5,373 次，观察到 5,373 个不同 provider 响应 ID，未知费用和在途标记均为零。据此接手起点为 5,104。项目账本包含采集及其他研发读出。第一阶段训练新增上限 14,000，DEV150 新增上限 1,200。[首窗口账本](/cra/milai-experiments/v13-qrag/r1/first-window-project-cost.json)
+
+## 原版 REF 完整曲线
+
+原调度依赖的终评脚本递归寻找 config.yaml，误入 retrieval/initial。R1 将训练配置定位限制到上游运行根目录，并沿用已注册初始化的 E5 路径。复用已完成的初始化读出，实际执行 best 和 final 两次原生检索评价。22:37 汇总了完整 101 个验证点和三个权重在相同 300 题上的逐题结果。[原生 REF 结果](/cra/milai-experiments/v13-qrag/ref/official-musique-tune300-seed42-replay-20261126/Nov26_01-06-20_QRAG_musique/reference-result.json)
+
+| 优化器更新 | 支持集 F1 | 完整覆盖 | 相对初始化的 F1 差与逐题配对 95% 区间 |
+| ---: | ---: | ---: | ---: |
+| 0 | 0.51594 | 86/300 | 基准 |
+| 3,700 | 0.77934 | 200/300 | +0.26340 [0.22452, 0.30378] |
+| 10,000 | 0.74044 | 176/300 | +0.22450 [0.18548, 0.26345] |
+
+固定 MuSiQue-Ans TUNE300 上，最终支持 F1 比开发集最佳点低 0.03890，95% 区间为 [−0.06514, −0.01325]。最佳点在同一队列上选择。原生 REF 训练共 960,000 个 critic transitions，单 GPU 作业 48.5043 小时，三权重检索读出合计 0.0992 GPU 作业小时（包含早期初始化尝试）。本轮新执行 best 111.13 秒和 final 108.62 秒，新增 Reader 请求为零。
+
+## 停止判断的开发诊断
+
+开发队列为已曝光 36 个原生组的 72 个状态，在原始合法观察上比较一个实测 READ 和 HANDOFF。61 个状态读取的实测净收益为负，另有 11 个为正。2k DQ 过读 52/61，PQ 过读 55/61，两者误停均为 0/11。有限动作对平均 regret 分别为 0.08208 和 0.08312。每个来源均有 24 个状态。
+
+已有 PQ CUDA 读出中，55 个实际过读状态的平均有符号净收益误差为 +0.16819，分解为质量增益高估 +0.13096 和相对成本低估 +0.03723。MuSiQue、QASPER、Persona 的过读数量分别是 16、16、23。分歧采样正分只覆盖 5 次过读与 3.166% 的有限池 regret，其余 50 次错误中四头同向。跨模型误差对比使用共同 72 个状态的补充读出。[实测采样信号](/cra/milai-experiments/v13-qrag/evidence-diagnostic/warm-11-sampler-signal-cuda.json)
+
+同一自然 DEV150 上，已标注完整证据在候选 8/16/32 内的可达数分别为 MuSiQue 10/15/25（25 题）、QASPER 27/34/37（39 题）、Persona 8/10/20（48 题）。统计先于操作与 token 预算约束。主实验保持评分 8 个对象。[离线可达实测](/cra/milai-experiments/v13-qrag/natural-dev150-reachability.json)
+
+## TIE-U 与 NET-U
+
+种子 11，二者从同一 S1 出发，各遍历同一批 warm 根状态三次，再各自只遍历均匀新增包三次。训练器沿用来源和原生组权重，按实际每个 optimizer batch 的根权重累计整阶段标量系数。质量、未来成本的绝对目标独立使用各自观测掩码。两个新目标的差值监督需要质量和总成本均可观测。NET 使用 Host 即时成本、归一化未来成本、λ = 0.05 和 S = 1912。
+
+Warm 的 550 个根状态中有 515 个存在有效比较，质量有效和共同有效比较均为 1,155 对。三遍的加权原系数质量为 5.575662，共同比较的单位系数质量为 50.630108，故 κ = 0.110125425。首个 TIE 实际更新覆盖 32 个根，裁剪前梯度范数 1.11613，骨干和价值头的实测参数均发生更新。[骨干更新](/cra/milai-experiments/v13-qrag/fits/a11-f11-warm-tie_uniform/encoder_update.json) [价值头更新](/cra/milai-experiments/v13-qrag/fits/a11-f11-warm-tie_uniform/head_update.json)
+
+22:48 两个 warm 拟合均已完成，各执行 54 次优化、1,650 个根曝光、3,465 次合格配对监督，保存后重载评分一致。训练循环实测 TIE 309.29 秒、NET 312.68 秒。相同 seed、根顺序、原生组权重和标签下，两者使用相同 κ。新增训练标签为零。[TIE 拟合收据](/cra/milai-experiments/v13-qrag/fits/a11-f11-warm-tie_uniform/run.json) [NET 拟合收据](/cra/milai-experiments/v13-qrag/fits/a11-f11-warm-net_uniform/run.json)
+
+DQ 的 CPU 读出覆盖共同 72 个状态。过读子集的平均 eU/eQ/eC 为 +0.16791/+0.12971/+0.03820；共同状态上为 +0.02056/−0.01809/+0.03864。52 次过读中 48 次为质量平局且读取更贵。共同状态质量误差的原生组分层 95% 区间为 [−0.13279, +0.09107]，成本低估贡献为 [+0.03535, +0.04182]。最大单例来自 MuSiQue，实测质量差 −1.0。两次实际错误条件不同，后续配对不确定性分析使用共享原生组抽样。[DQ 分解与来源明细](/cra/milai-experiments/v13-qrag/r1/dev72-dq-2k.json)
+
+相同 CPU 前向下，两份旧模型在共同分母上的读出如下。eU 为净收益误差，eQ 为质量差误差，eC 为折合净效用单位的相对成本低估；每行均满足 eU = eQ + eC。[共同分母与配对原生组区间](/cra/milai-experiments/v13-qrag/r1/dev72-original-2k.json)
+
+| 2k 方法 | 共同 72 个状态 eU / eQ / eC | 过读子集 eU / eQ / eC | 过读中的质量平局且读取更贵 |
+| --- | --- | --- | ---: |
+| DQ | +0.02056 / −0.01809 / +0.03864 | +0.16791 / +0.12971 / +0.03820 | 48/52 |
+| PQ | +0.02913 / −0.00944 / +0.03857 | +0.16754 / +0.13030 / +0.03724 | 51/55 |
+
+## QR 中间恢复的验证
+
+R1 在 6k 及原有 12k 的原生批次边界保存在线模型、目标模型、Adam、随机状态、实际学习率规划、轨迹与名单位置。第一轮实测用既有 S0 的两个完整 TRAIN minibatch 检验恢复，测试恢复点为 12 次历史反馈，后续批次至 26。两个批次已支付的历史费用照旧，测试新增 Reader 请求为零。首次默认 CUDA 内核试验通过了恢复时的部署分数校验，下一步更新后 15 个分数的最大绝对差为 0.00049323。当前保留这次失败，并安排显式核对随机状态、参数及 Adam 槽位的确定性内核回放。[真实诊断日志](/cra/milai-experiments/v13-qrag/r1/qr-stage.log)
+
+## 执行入口和当前结论
+
+以下路径相对本 R1 的 MiLAi-Lab 工作树。实验解释器为既有 verification-env-v1/bin/python。资源 owner 交接后，第一阶段入口按已登记的相同路径恢复，执行固定池、同数据拟合、QR 6k、同期 DEV150 与开发诊断。Reader 成本使用现有账本，训练、派发及评价的原始产物留在持久实验目录。两个结果目标的拟合不会增加训练 Reader 调用。
+
+```bash
+R=/cra/milai-experiments/v13-qrag
+PY=/data/milai-experiments/20261116-small-memory-control/verification-env-v1/bin/python
+REF="$R/ref/official-musique-tune300-seed42-replay-20261126/Nov26_01-06-20_QRAG_musique"
+export PYTHONPATH="$PWD/src" HF_HOME="$R/staging/gte/hf-cache"
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+CUDA_VISIBLE_DEVICES="${MILAI_CTRL_GPU:?use assigned controller GPU}" \
+  "$PY" tools/run_memory_control_v13_r1.py --root "$R" --ref-result "$REF/reference-result.json"
+```
+
+本次首窗口尚不足以选择 12k/24k 候选。原生 QA、实际总成本、跨来源迁移及新鲜组确认结论等待相应数据。
