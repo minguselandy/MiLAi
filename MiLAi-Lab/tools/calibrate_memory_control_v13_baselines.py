@@ -104,6 +104,14 @@ def checkpoint_grid(common, checkpoint):
     return family, candidates
 
 
+def calibration_winner(rows):
+    cutoff = max(r["quality"] for r in rows.values()) - 1.0
+    eligible = [name for name, row in rows.items() if row["quality"] >= cutoff]
+    return min(
+        eligible, key=lambda name: (rows[name]["mean_source_p50_ms"], -rows[name]["quality"], name)
+    )
+
+
 def main(args):
     common = dict(environment="qrag_milai_v13", observation_protocol="semantic_nav_delta_v2")
     if args.family == "checkpoint":
@@ -137,9 +145,7 @@ def main(args):
         raise ValueError("Calibration protocol changed")
     save(contract, reg)
     rows = {n: measured(evaluate(args, arm, "calibration", calibration)) for n, arm in candidates}
-    cutoff = max(r["quality"] for r in rows.values()) - 1.0
-    eligible = [n for n, r in rows.items() if r["quality"] >= cutoff]
-    chosen = min(eligible, key=lambda n: (rows[n]["mean_source_p50_ms"], -rows[n]["quality"], n))
+    chosen = calibration_winner(rows)
     save(
         out / f"{family}-selection.json",
         dict(selected=chosen, criterion=rule, candidates=rows),

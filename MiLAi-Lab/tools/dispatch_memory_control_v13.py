@@ -155,7 +155,7 @@ def dispatch(
     contract = pop.get("v13_dispatch")
     if (
         pop.get("v13_role") != expected_role
-        or (expected_role in {"curve", "tune"} and pop.get("role") != "dev")
+        or (expected_role in {"curve", "tune", "calibration"} and pop.get("role") != "dev")
         or not contract
         or contract != reg.get("dispatch")
         or order != schedule(contract, len(pop["tasks"]))

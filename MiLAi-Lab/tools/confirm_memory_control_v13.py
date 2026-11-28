@@ -21,6 +21,7 @@ from milai_lab.runners.memory_control_confirmation import (
     full_tune_parent,
     plan_confirmation_power,
     power_dev_records,
+    same_tune_allocation,
 )
 from milai_lab.runners.memory_control_episode import (
     checkpoint_contract,
@@ -258,12 +259,15 @@ def validate_dev_family(paths, *, final=False, tune_subset=None):
         family_contract = recipe
         basis = len(paths) == 1 or arm.get("seed") == 11
         if basis and (
-            pop.get("subset_kind") is not None or (full_roster is not None and pop != full_roster)
+            pop.get("subset_kind") is not None
+            or (full_roster is not None and not same_tune_allocation(pop, full_roster))
         ):
             raise ValueError(
                 "Baseline ranking requires the full parent TUNE run for fit 11 or fixed policy"
             )
-        if common_roster is not None and pop not in (full_roster, common_roster):
+        if common_roster is not None and not any(
+            same_tune_allocation(pop, p) for p in (full_roster, common_roster)
+        ):
             raise ValueError("A fit readout uses neither its frozen subset nor its parent TUNE")
         original = summarize_run(path) if basis or common_roster is None else None
         if basis:
@@ -393,7 +397,13 @@ def register(args):
         read(Path(info["selection_basis"]["run"]) / "protocol.json") for info in families.values()
     ]
     if any(
-        p["population"] != selection_protocols[0]["population"]
+        not (
+            p["population"] == selection_protocols[0]["population"]
+            or (
+                common_roster is not None
+                and same_tune_allocation(p["population"], selection_protocols[0]["population"])
+            )
+        )
         or p["comparison"] != selection_protocols[0]["comparison"]
         for p in selection_protocols[1:]
     ):

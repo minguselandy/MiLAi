@@ -531,9 +531,43 @@ def record_mechanism_comparison(args, tag, point):
     write_json(output, report)
 
 
+def dispatch_development(suite, population, arms, seed, *, device="cuda"):
+    """Execute, resume and account for one contemporaneous bounded development comparison."""
+    from dispatch_memory_control_v13 import dispatch, order_contract, schedule
+
+    if population.get("role") != "dev" or population.get("v13_role") not in {
+        "curve",
+        "tune",
+        "calibration",
+    }:
+        raise ValueError("Expected a registered development roster")
+    contract = order_contract(list(arms.values()), 16, seed)
+    reg = suite / "registration"
+    publish(
+        reg / "population.json",
+        dict(population, arms=list(arms.values()), v13_dispatch=contract),
+    )
+    publish(
+        reg / "registration.json",
+        dict(
+            dispatch=contract,
+            run_directories={m: m for m in arms},
+            max_reader_calls=len(arms) * len(population["tasks"]),
+            max_reader_calls_per_arm={m: len(population["tasks"]) for m in arms},
+        ),
+    )
+    publish(reg / "dispatch-schedule.json", schedule(contract, len(population["tasks"])))
+    result = dispatch(
+        Namespace(registration=reg, runs=suite / "dev", device=device, limit_windows=None),
+        expected_role=population["v13_role"],
+    )
+    if result["status"] != "COMPLETED":
+        raise RuntimeError("Selected development window is incomplete")
+    return {m: suite / "dev" / m for m in arms}
+
+
 def evaluate_selected_point(args, tag, selection, trained):
     """Rotate the selected policies on common task blocks after all their fits close."""
-    from dispatch_memory_control_v13 import dispatch, order_contract, schedule
     from report_memory_control_v13_curves import export_cost_table
     from report_memory_control_v13_curves import point as record_point
     from report_memory_control_v13_deployment import paired_dev_contrast, summarize_run
@@ -565,29 +599,7 @@ def evaluate_selected_point(args, tag, selection, trained):
         evaluate(args, label, actor)
         paths = {method: args.root / "eval" / label}
     else:
-        contract = order_contract(list(arms.values()), 16, args.acquisition_seed)
-        reg = suite / "registration"
-        publish(
-            reg / "population.json",
-            dict(population, arms=list(arms.values()), v13_dispatch=contract),
-        )
-        publish(
-            reg / "registration.json",
-            dict(
-                dispatch=contract,
-                run_directories={m: m for m in arms},
-                max_reader_calls=len(arms) * len(population["tasks"]),
-                max_reader_calls_per_arm={m: len(population["tasks"]) for m in arms},
-            ),
-        )
-        publish(reg / "dispatch-schedule.json", schedule(contract, len(population["tasks"])))
-        result = dispatch(
-            Namespace(registration=reg, runs=suite / "dev", device="cuda", limit_windows=None),
-            expected_role="curve",
-        )
-        if result["status"] != "COMPLETED":
-            raise RuntimeError("Selected development window is incomplete")
-        paths = {m: suite / "dev" / m for m in arms}
+        paths = dispatch_development(suite, population, arms, args.acquisition_seed)
     rows = {m: summarize_run(path) for m, path in paths.items()}
     for method, (_, rollouts, fits) in trained.items():
         record_point(
@@ -682,6 +694,11 @@ def selected_policy_round(args, tag, scale):
     previous = points[stage - 2]
     calls = args.until - previous
     publish(base / f"selection-a{acq}-{args.until}.json", selection)
+    subset = getattr(args, "refit_method", None)
+    if subset:
+        if not args.frozen_data or not args.refit_only or not set(subset) <= set(methods):
+            raise ValueError("Frozen repeats must use a subset of the original policy methods")
+        methods = subset
     trained = {}
     for method in methods:
         obj = OBJECTIVES[method]
@@ -954,14 +971,20 @@ if __name__ == "__main__":
     parser.add_argument("--until", type=int, required=True)
     args = parser.parse_args()
     if args.policy_selection and (
-        args.acquisition_repeat or args.refit_method or args.until <= 6000
+        args.acquisition_repeat
+        or (args.refit_method and not (args.frozen_data and args.refit_only))
+        or args.until <= 6000
     ):
         parser.error("Use the post-6k selection alone to name methods for one interval")
     if (args.refit_method or args.refit_only) and not args.frozen_data:
         parser.error("A partial method matrix requires immutable frozen acquisition data")
     if args.refit_method and len(set(args.refit_method)) != len(args.refit_method):
         parser.error("Specify each repeated method only once")
-    if args.until > 6000 and {"TIE-U", "NET-U"}.intersection(args.refit_method or ()):
+    if (
+        not args.policy_selection
+        and args.until > 6000
+        and {"TIE-U", "NET-U"}.intersection(args.refit_method or ())
+    ):
         parser.error("New objectives on the common frozen pool are registered through 6k")
     args.recipe = json_file(args.config)
     controls = [args.recipe["warm_feedback_calls"], *args.recipe["feedback_checkpoints"]]

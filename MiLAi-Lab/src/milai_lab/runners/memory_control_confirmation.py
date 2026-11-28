@@ -133,6 +133,34 @@ def confirmation_repeat_population(
     }
 
 
+def same_tune_allocation(left, right):
+    """Scheduling different arms on the same frozen TUNE rows keeps the native allocation."""
+    if left == right:
+        return True
+    allocations = []
+    for population in (left, right):
+        if not population or (population.get("role"), population.get("v13_role")) != (
+            "dev",
+            "tune",
+        ):
+            return False
+        allocation = dict(population)
+        arms = allocation.pop("arms", [])
+        schedule = allocation.pop("v13_dispatch", None)
+        if schedule is not None:
+            names = [arm["name"] for arm in arms]
+            if (
+                schedule.get("protocol") != "native_task_windows_balanced_order_v1"
+                or len(names) != len(set(names))
+                or sorted(names) != sorted(schedule.get("base_arms", []))
+            ):
+                return False
+        elif arms:
+            return False
+        allocations.append(allocation)
+    return allocations[0] == allocations[1]
+
+
 def full_tune_parent(roster: dict[str, Any] | None) -> dict[str, Any] | None:
     if roster is None:
         return None
@@ -169,7 +197,7 @@ def power_dev_records(
     if not original or original.get("v13_role") != "tune":
         raise ValueError("Projected confirmation power requires natural TUNE runs")
     parent = full_tune_parent(roster)
-    if original != roster and original != parent:
+    if not any(same_tune_allocation(original, p) for p in (roster, parent)):
         raise ValueError("A projected run must match the registered subset or its parent TUNE")
     protocol, episodes = input_result(path)
     return select_dev_records(protocol, episodes, roster)

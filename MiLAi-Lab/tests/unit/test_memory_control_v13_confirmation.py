@@ -534,3 +534,31 @@ def test_power_rejects_wrong_role_before_opening_packets(tmp_path, monkeypatch, 
     )
     with pytest.raises(ValueError, match="natural TUNE"):
         planning.power_dev_records(tmp_path, {"role": "dev", "v13_role": "tune"})
+
+
+def test_tune_common_support_preserves_task_and_reader_roster_fields():
+    from milai_lab.runners.memory_control_confirmation import same_tune_allocation
+
+    roster = dict(
+        role="dev",
+        v13_role="tune",
+        seed=11,
+        material_budget=2048,
+        arms=[],
+        tasks=[dict(task_id=1, dataset="qasper", native_group="paper")],
+    )
+    mixed = dict(
+        roster,
+        arms=[dict(name="DQ"), dict(name="PQ-A")],
+        v13_dispatch=dict(
+            protocol="native_task_windows_balanced_order_v1",
+            base_arms=["PQ-A", "DQ"],
+            order_seed=3,
+            window_tasks=16,
+        ),
+    )
+    assert same_tune_allocation(roster, mixed)
+    assert not same_tune_allocation(roster, dict(mixed, tasks=[]))
+    assert not same_tune_allocation(roster, dict(mixed, seed=47))
+    assert not same_tune_allocation(roster, dict(mixed, role="confirm"))
+    assert not same_tune_allocation(roster, dict(mixed, arms=[dict(name="other")]))

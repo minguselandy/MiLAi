@@ -597,3 +597,60 @@ def test_selected_policy_methods_continue_from_their_own_checkpoint(tmp_path, mo
     rounds.selected_policy_round(args, "a11-f11", 1912)
     assert len(bought) == 2 and set(bought.values()) == set(parents.values())
     assert set(fitted.values()) == {"direct", "net_uniform"}
+
+
+def test_r1_repeat_rebuilds_only_frozen_finalist_chains(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    import finalize_memory_control_v13_r1 as fin
+
+    root, scope = tmp_path, tmp_path / "r1/final-24000"
+    fin.publish(
+        root / "rosters/tune-2048.json",
+        {
+            "tasks": [{"dataset": "qasper", "native_group": "g", "task_id": 1}],
+            "target_tasks": 1,
+            "v13_role": "tune",
+            "role": "dev",
+            "material_budget": 2048,
+        },
+    )
+    families = {
+        name: dict(dev_runs=[str(root / name)], arms=[dict(name=name, utility_lambda=0.2)])
+        for name in ("PQ-A", "DQ", "B1")
+    }
+    fin.publish(
+        scope / "frozen-candidates.json",
+        dict(final="PQ-A", same_backbone="DQ", practical="B1", families=families),
+    )
+    calls = []
+    captured = {}
+    monkeypatch.setattr(
+        fin, "evidence_fit", lambda root, initial, seed: root / f"s1-{seed}/checkpoint"
+    )
+    monkeypatch.setattr(fin, "invoke", lambda *argv: calls.append(argv))
+
+    def evaluate(suite, roster, arms, seed):
+        captured.update(arms)
+        return {name: suite / name for name in arms}
+
+    monkeypatch.setattr(fin, "dispatch_development", evaluate)
+    monkeypatch.setattr(fin, "validate_dev_family", lambda *a, **kw: {})
+    fin.repeat_selected(
+        SimpleNamespace(root=root, point=24000, data=root / "dataset", repeat_task_cap=1), scope
+    )
+    assert len(calls) == 6
+    for argv in calls:
+        assert "--frozen-data" in argv and "--refit-only" in argv
+        until = int(argv[argv.index("--until") + 1])
+        if until > 6000:
+            assert (
+                argv[argv.index("--policy-selection") + 1]
+                == root / f"r1/selection-a11-{until}.json"
+            )
+        assert argv.count("--refit-method") == 2 and argv[argv.index("--fit-seed") + 1] in (29, 47)
+    assert set(captured) == {f"{m}-f{seed}-at-24000" for m in ("DQ", "PQ-A") for seed in (29, 47)}
+    assert all(
+        a["utility_lambda"] == 0.2 and str(a["seed"]) in a["checkpoint"] for a in captured.values()
+    )
+    spec = fin.json_file(scope / "selection.json")
+    assert [len(spec["families"][m]) for m in ("PQ-A", "DQ", "B1")] == [3, 3, 1]

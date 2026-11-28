@@ -12,6 +12,53 @@ from diagnose_memory_control_v13_evidence import native_deltas, read_gzip, summa
 from milai_lab.datasets.memory_control_report import write_json
 
 
+def observed_axis_replacement(rows, remaining_error):
+    """Replace one predicted READ-minus-HANDOFF axis by its paid observation."""
+    over = stopped = ties = 0
+    regret = []
+    for row in rows:
+        truth = row["native_net_gap"]
+        gap = truth + row[remaining_error]
+        # These scores are reconstructed by subtracting error terms from measured gaps.
+        # Treat machine-precision cancellation as a tie in the original legal menu.
+        tied = abs(gap) <= 1e-12
+        read = row["read_first_in_tie"] if tied else gap > 0
+        ties += int(tied)
+        over += int(read and truth < 0)
+        stopped += int(not read and truth > 0)
+        regret.append(max(0.0, truth) - read * truth)
+    return dict(
+        overreads=over,
+        false_stops=stopped,
+        reconstructed_ties=ties,
+        finite_pair_regret_mean=float(np.mean(regret)),
+    )
+
+
+def initializer_alignment(rows):
+    initial = np.array([r["s1_evidence_score_gap"] for r in rows])
+    fitted = np.array([r["native_quality_gap"] + r["quality_gain_error"] for r in rows])
+    correlation = None
+    if len(rows) > 1 and np.std(initial) > 0 and np.std(fitted) > 0:
+        correlation = float(np.corrcoef(initial, fitted)[0, 1])
+    ties = [
+        i
+        for i, row in enumerate(rows)
+        if row["native_quality_gap"] == 0 and row["native_net_gap"] < 0
+    ]
+    return dict(
+        n=len(rows),
+        mean_initial_evidence_gap=float(initial.mean()),
+        mean_fitted_quality_gap=float(fitted.mean()),
+        initial_positive=int(np.sum(initial > 0)),
+        fitted_positive=int(np.sum(fitted > 0)),
+        pearson_same_before=correlation,
+        costly_observed_quality_ties=len(ties),
+        initial_positive_on_costly_ties=int(np.sum(initial[ties] > 0)),
+        fitted_positive_on_costly_ties=int(np.sum(fitted[ties] > 0)),
+    )
+
+
 def summary(rows):
     over = [r for r in rows if r["native_net_gap"] < 0 and r["prefers_read"]]
     errors = [r for r in rows if r["finite_pair_regret"] > 0]
@@ -28,6 +75,18 @@ def summary(rows):
         signed_overread=summarize_overreads(over),
         regret_mean=float(np.mean([r["finite_pair_regret"] for r in rows])),
     )
+    result["with_observed_quality_gap"] = observed_axis_replacement(
+        rows, "cost_underestimate_contribution"
+    )
+    result["with_observed_relative_cost"] = observed_axis_replacement(rows, "quality_gain_error")
+    cost_shortfall = [r["relative_cost_underestimate_tokens"] for r in rows]
+    result["relative_total_cost_underestimate_tokens"] = dict(
+        positive=sum(x > 0 for x in cost_shortfall),
+        mean=float(np.mean(cost_shortfall)),
+        p10_median_p90=np.quantile(cost_shortfall, [0.1, 0.5, 0.9]).tolist(),
+    )
+    if all("s1_evidence_score_gap" in r for r in rows):
+        result["initializer_alignment"] = initializer_alignment(rows)
     if all("numerator" in r for r in rows):
         result["sampler"] = dict(
             positive_errors=sum(r["numerator"] > 0 for r in errors),
@@ -60,7 +119,21 @@ def summary(rows):
     return result
 
 
-def report(directory, scores):
+def report(directory, scores, initializer=None):
+    model = None
+    if initializer is not None:
+        import torch
+
+        from milai_lab.methods.pretrained_control import PretrainedControl
+
+        declaration = json.loads((initializer.parent / "run.json").read_text())
+        if (
+            declaration["status"] != "completed"
+            or declaration["contract"]["supervision_mode"] != "evidence"
+            or declaration["contract"]["probe"]
+        ):
+            raise ValueError("Need a completed S1 parent for the initialization comparison")
+        model = PretrainedControl.load(initializer, device="cpu").eval()
     labels = {}
     for path in sorted((directory / "pairs").glob("*.json.gz")):
         case = read_gzip(path)
@@ -70,6 +143,15 @@ def report(directory, scores):
                 key = case["dataset"], case["native_group"], case["task_id"], index
                 if key in labels:
                     raise ValueError("Duplicate before state in the capture")
+                menu = [a["id"] for a in state["online"]["actions"]]
+                gaps["read_first_in_tie"] = menu.index(case["candidate"]) < menu.index("handoff")
+                if model is not None:
+                    with torch.inference_mode():
+                        quality, _ = model.score(state["online"])
+                        gaps["s1_evidence_score_gap"] = float(
+                            quality[menu.index(case["candidate"])].mean()
+                            - quality[menu.index("handoff")].mean()
+                        )
                 labels[key] = gaps
     groups = sorted({(s, g) for s, g, _, _ in labels})
     source_groups = {}
@@ -98,6 +180,12 @@ def report(directory, scores):
             if key in seen or truth["utility"] != r["native_net_gap"]:
                 raise ValueError("Scores and paid terminal measurements disagree")
             r["native_quality_gap"] = truth["quality"]
+            if model is not None:
+                r["s1_evidence_score_gap"] = truth["s1_evidence_score_gap"]
+            r["read_first_in_tie"] = truth["read_first_in_tie"]
+            r["relative_cost_underestimate_tokens"] = (
+                r["cost_underestimate_contribution"] * raw["cost_scale"] / raw["utility_lambda"]
+            )
             seen.add(key)
         if seen != labels.keys():
             raise ValueError("Score files do not cover the same observed states")
@@ -138,6 +226,15 @@ def report(directory, scores):
         scope="Previously exposed two-action DEV states, fixed pi0 continuation",
         uncertainty="5000 paired draws of native groups stratified by source; group mean",
         new_reader_requests=0,
+        **(
+            dict(
+                initializer=str(initializer),
+                initializer_scope="Same legal inputs. S1 gaps are weak-evidence head preferences, "
+                "compared with fitted terminal quality gaps on identical actions.",
+            )
+            if model is not None
+            else {}
+        ),
         methods=stats,
         paired=differences,
     )
@@ -149,6 +246,14 @@ if __name__ == "__main__":
     parser.add_argument(
         "--score", nargs=2, action="append", metavar=("METHOD", "JSON"), required=True
     )
+    parser.add_argument(
+        "--initializer",
+        type=Path,
+        help="Optional read-only CPU S1 score on the same observed action pairs",
+    )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    write_json(args.out, report(args.capture, {name: Path(path) for name, path in args.score}))
+    write_json(
+        args.out,
+        report(args.capture, {name: Path(path) for name, path in args.score}, args.initializer),
+    )

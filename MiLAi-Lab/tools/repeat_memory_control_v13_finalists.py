@@ -281,54 +281,60 @@ def mechanism_readouts(root, first, selected, data, seed):
         if method not in LEARNED:
             continue
         arm = selected["families"][method]["arms"][0]
-        checkpoint = arm["checkpoint"]
         curve_point = json_file(point_path(root, method, seed, 24000))
-        last_round = Path(curve_point["acquisition_paths"][-1])
-        target = json_file(last_round / "round.json")["continuation_policy_id"]
-        if json_file(Path(checkpoint).parent / "run.json")["contract"]["target"][1] != target:
-            raise ValueError("A different continuation generated the final fitted targets")
-        aligned = root / "s4" / "aligned-evidence" / last_round.name
+        aligned_readout(
+            root, root / "s4", method, seed, arm, Path(curve_point["acquisition_paths"][-1]), data
+        )
+
+
+def aligned_readout(root, scope, method, seed, arm, last_round, data):
+    """Measure two-action development values under the checkpoint's actual frozen continuation."""
+    checkpoint = arm["checkpoint"]
+    target = json_file(last_round / "round.json")["continuation_policy_id"]
+    if json_file(Path(checkpoint).parent / "run.json")["contract"]["target"][1] != target:
+        raise ValueError("A different continuation generated the final fitted targets")
+    aligned = scope / "aligned-evidence" / last_round.name
+    invoke(
+        "diagnose_memory_control_v13_evidence.py",
+        "--output",
+        aligned,
+        "collect",
+        "--data",
+        data,
+        "--population",
+        root / "rosters/curve-2048.json",
+        "--device",
+        "cuda",
+        "--target-round",
+        last_round,
+        "--reuse-capture",
+        root / "evidence-diagnostic",
+    )
+    result = scope / f"evidence-{method}-f{seed}.json"
+    previous = json_file(result) if result.is_file() else {}
+    if (
+        previous.get("checkpoint") == checkpoint
+        and previous.get("utility_lambda") == arm["utility_lambda"]
+        and previous.get("matched_continuation")
+        and previous.get("measured_continuation") == target
+    ):
+        return
+    with phase_unit(phase_directory(root), "evaluate"):
         invoke(
             "diagnose_memory_control_v13_evidence.py",
             "--output",
             aligned,
-            "collect",
-            "--data",
-            data,
-            "--population",
-            root / "rosters/curve-2048.json",
+            "score",
+            "--checkpoint",
+            checkpoint,
             "--device",
             "cuda",
-            "--target-round",
-            last_round,
-            "--reuse-capture",
-            root / "evidence-diagnostic",
+            "--utility-lambda",
+            arm["utility_lambda"],
+            "--require-matched-continuation",
+            "--result",
+            result,
         )
-        result = root / "s4" / f"evidence-{method}-f{seed}.json"
-        previous = json_file(result) if result.is_file() else {}
-        if (
-            previous.get("checkpoint") == checkpoint
-            and previous.get("utility_lambda") == arm["utility_lambda"]
-            and previous.get("matched_continuation")
-            and previous.get("measured_continuation") == target
-        ):
-            continue
-        with phase_unit(phase_directory(root), "evaluate"):
-            invoke(
-                "diagnose_memory_control_v13_evidence.py",
-                "--output",
-                aligned,
-                "score",
-                "--checkpoint",
-                checkpoint,
-                "--device",
-                "cuda",
-                "--utility-lambda",
-                arm["utility_lambda"],
-                "--require-matched-continuation",
-                "--result",
-                result,
-            )
 
 
 def repeat(args):
