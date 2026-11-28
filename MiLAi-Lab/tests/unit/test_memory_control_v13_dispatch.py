@@ -13,7 +13,8 @@ from milai_lab.runners import memory_control_episode as native
 from milai_lab.runners import memory_control_reader_timing as timing
 
 
-def test_fixed_windows_resume_without_reissuing_or_double_billing(tmp_path, monkeypatch):
+@pytest.mark.parametrize("arm_caps", [False, True])
+def test_fixed_windows_resume_without_reissuing_or_double_billing(tmp_path, monkeypatch, arm_caps):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
     driver = importlib.import_module("dispatch_memory_control_v13")
     evaluation = importlib.import_module("run_memory_control_v13_evaluation")
@@ -66,6 +67,8 @@ def test_fixed_windows_resume_without_reissuing_or_double_billing(tmp_path, monk
         "run_directories": {a["name"]: a["name"] for a in arms},
         "max_reader_calls": 18,
     }
+    if arm_caps:
+        settings["max_reader_calls_per_arm"] = {a["name"]: len(tasks) for a in arms}
     for name, obj in [
         ("population", pop),
         ("registration", settings),
@@ -179,7 +182,10 @@ def test_fixed_windows_resume_without_reissuing_or_double_billing(tmp_path, monk
     assert len(attempted) == 4
     monkeypatch.setattr(evaluation, "append_window", native_append)
     assert run()["status"] == "COMPLETED" and len(attempted) == 18
-    assert run()["windows_advanced"] == 0 and len(attempted) == 18
+    closed = run()
+    assert closed["windows_advanced"] == 0 and len(attempted) == 18
+    if arm_caps:
+        assert closed["known_or_uncertain_reservations_per_arm"] == {a["name"]: 6 for a in arms}
     chron = [(e["arm"], t["task_id"]) for e in slots for t in tasks[slice(*e["span"])]]
     assert attempted == chron
     assert all(len({e["position"] for e in slots if e["arm"] == a["name"]}) == 3 for a in arms)

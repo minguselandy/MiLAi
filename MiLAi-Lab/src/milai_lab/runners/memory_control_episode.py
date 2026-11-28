@@ -496,10 +496,9 @@ def episode_before_reader(
             costs["controller_gpu_ms"] = (
                 model.counters["forward_gpu_ms"] - counters["forward_gpu_ms"]
             )
-        if v13:
+        if v13 and "scored_read_objects" in counters:
             costs["scored_read_objects"] = (
-                model.counters.get("scored_read_objects", 0)
-                - counters.get("scored_read_objects", 0)
+                model.counters["scored_read_objects"] - counters["scored_read_objects"]
             )
         costs["encoder_input_tokens"] = model.counters["input_tokens"] - counters["input_tokens"]
         costs["encoder_padded_tokens"] = (

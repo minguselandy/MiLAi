@@ -531,6 +531,95 @@ def record_mechanism_comparison(args, tag, point):
     write_json(output, report)
 
 
+def selected_policy_round(args, tag, scale):
+    """Advance only the declared methods, each on its own prior deployed continuation."""
+    from report_memory_control_v13_curves import point as record_point
+
+    selection = json_file(args.policy_selection)
+    points = args.recipe["feedback_checkpoints"]
+    stage = points.index(args.until) + 1
+    if stage < 2 or selection["from_feedback"] != points[stage - 2]:
+        raise ValueError("Select one actual post-mechanism feedback interval")
+    methods = selection["methods"]
+    if not methods or len(set(methods)) != len(methods) or not set(methods) <= OBJECTIVES.keys():
+        raise ValueError("Expected distinct outcome methods in the development selection")
+    base = args.root / "r1"
+    dev = json_file(base / "dev150-results.json")
+    tune = json_file(base / "tune605-results.json")
+    if (
+        not selection.get("reason")
+        or not set(methods) <= dev["deployments"].keys() & tune["deployments"].keys()
+    ):
+        raise ValueError("Bind selected methods to their measured natural development results")
+    acq = args.acquisition_seed
+    if not args.frozen_data and acq != args.fit_seed:
+        raise ValueError("An independent optimization repeat must use the frozen acquisition")
+    reference = f"a{acq}-f{acq}"
+    previous = points[stage - 2]
+    calls = args.until - previous
+    publish(base / f"selection-a{acq}-{args.until}.json", selection)
+    for method in methods:
+        obj = OBJECTIVES[method]
+        original_pool = args.root / "collection" / f"a{acq}-{MECHANISM_POOL[method]}-{points[0]}"
+        rollouts = [args.warm, original_pool]
+        fits = [
+            args.s1.parent,
+            args.weights / f"{tag}-warm-{obj}",
+            args.weights / f"{tag}-{method}-{points[0]}",
+        ]
+        for old in points[1 : stage - 1]:
+            rollouts.append(base / "collection" / f"a{acq}-{method}-{old}")
+            fits.append(args.weights / f"r1-{tag}-{method}-{old}")
+        parent = fits[-1] / "checkpoint"
+        parent_info = json_file(fits[-1] / "run.json")
+        if (
+            not (parent / "control.pt").is_file()
+            or parent_info["status"] != "completed"
+            or not parent_info["reload_scores_equal"]
+            or parent_info["contract"]["supervision_mode"] != obj
+            or parent_info["contract"]["seed"] != args.fit_seed
+            or parent_info["contract"]["probe"]
+            or sum(exposure(folder) for folder in rollouts) != previous
+        ):
+            raise ValueError("Incomplete prior controller or cumulative feedback history")
+        # The seed-11 collection remains tied to the seed-11 behavior at every repeat fit.
+        prefix = "" if stage == 2 else "r1-"
+        behavior = args.weights / f"{prefix}{reference}-{method}-{previous}" / "checkpoint"
+        dataset = base / "collection" / f"a{acq}-{method}-{args.until}"
+        if args.frozen_data and not (dataset / "progress.json").is_file():
+            raise ValueError("Cannot collect new outcomes in a frozen-data re-fit")
+        if args.frozen_data and json_file(dataset / "progress.json").get("state") != "complete":
+            raise ValueError("Frozen policy data must already be closed")
+        structured = method == "PQ-A"
+        collect(
+            args,
+            dataset,
+            calls,
+            stage,
+            "structured" if structured else "uniform",
+            prior=behavior,
+            sampler=behavior if structured else None,
+        )
+        name = f"r1-{tag}-{method}-{args.until}"
+        actor = fit(args, name, dataset, parent, obj, scale)
+        if args.refit_only:
+            continue
+        evaluate(args, name, actor)
+        record_point(
+            Namespace(
+                evaluation=args.root / "eval" / name,
+                method=method,
+                calls=args.until,
+                qr=None,
+                rollouts=[*rollouts, dataset],
+                fits=[*fits, actor.parent],
+                acquisition_seed=acq,
+                fit_seed=args.fit_seed,
+                output=base / "curve-points" / (name + ".json"),
+            )
+        )
+
+
 def round_matrix(args):
     from report_memory_control_v13_curves import point as record_point
 
@@ -598,7 +687,11 @@ def round_matrix(args):
         )
     publish(args.root / "fits" / f"{tag}-cost-scale.json", registration)
     publish(args.root / "fits" / f"{tag}-recipe.json", args.recipe)
+    if getattr(args, "policy_selection", None):
+        selected_policy_round(args, tag, scale)
+        return
     selected = ("PQ-U", "PQ-A") if repeat else (args.refit_method or ("DQ", "PQ-U", "PQ-A"))
+    matched_ablation = bool({"TIE-U", "NET-U"}.intersection(selected))
     warm_models = {}
     prior = {}
     for method in selected:
@@ -623,7 +716,10 @@ def round_matrix(args):
                 continue
             data = args.root / "collection" / f"a{args.acquisition_seed}-{method}-{point}"
             if args.frozen_data:
-                if json_file(data / "progress.json").get("state") != "complete":
+                if (
+                    matched_ablation
+                    and json_file(data / "progress.json").get("state") != "complete"
+                ):
                     raise ValueError(f"Frozen pool is still open: {data}")
                 contract = json_file(data / "round.json")
                 if (
@@ -632,6 +728,7 @@ def round_matrix(args):
                     or contract["seed"] != args.acquisition_seed
                     or (
                         stage == 1
+                        and matched_ablation
                         and (
                             contract["continuation_mode"] != "full_episode"
                             or contract["continuation_policy_id"] != "pi0-fixedcontext-4"
@@ -737,8 +834,17 @@ if __name__ == "__main__":
         action="store_true",
         help="Fit the frozen-data chain; defer readouts to selected registered arms",
     )
+    parser.add_argument(
+        "--policy-selection",
+        type=Path,
+        help="Advance one R1 12k/24k interval for methods selected on natural DEV",
+    )
     parser.add_argument("--until", type=int, required=True)
     args = parser.parse_args()
+    if args.policy_selection and (
+        args.acquisition_repeat or args.refit_method or args.until <= 6000
+    ):
+        parser.error("Use the post-6k selection alone to name methods for one interval")
     if (args.refit_method or args.refit_only) and not args.frozen_data:
         parser.error("A partial method matrix requires immutable frozen acquisition data")
     if args.refit_method and len(set(args.refit_method)) != len(args.refit_method):

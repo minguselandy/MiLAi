@@ -155,6 +155,7 @@ def register(args):
             dispatch=order,
             run_directories={name: name for name in arms},
             max_reader_calls=len(arms) * len(roster["tasks"]),
+            max_reader_calls_per_arm={name: len(roster["tasks"]) for name in arms},
             reader_seed=roster["seed"],
             source_roles="TRAIN outcome fits, exposed DEV selection, fresh reserved",
             primary_dev_comparisons=[
@@ -189,7 +190,7 @@ def stage_costs(root, seed):
             source=cfg["input"],
             target=cfg["target"],
             objective=cfg["supervision_mode"],
-            mask=cfg.get("pair_mask", "quality_observed"),
+            pair_mask=cfg.get("pair_mask", "quality_observed" if cfg["pair_weight"] else None),
             pair_weight=cfg["pair_weight"],
             stage_mass=cfg.get("pair_stage_mass"),
             updates=fit["optimizer_updates"],
@@ -230,7 +231,19 @@ def stage_costs(root, seed):
         physical_pools=pools,
         fits=fits,
         rule="Uniform 4k feedback is shared by DQ, PQ-U, TIE-U and NET-U. Count it once.",
-        s1_prefix=str(root / "weights/s1/run.json"),
+        s1_prefix={
+            k: v
+            for k, v in json_file(root / "weights/s1/run.json").items()
+            if k
+            in {
+                "optimizer_updates",
+                "roots",
+                "wall_seconds",
+                "cuda_peak_bytes",
+                "encoder_input_tokens",
+                "source_exposures",
+            }
+        },
     )
 
 

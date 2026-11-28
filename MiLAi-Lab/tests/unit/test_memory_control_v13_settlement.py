@@ -536,3 +536,64 @@ def test_selected_repeats_keep_fit_and_acquisition_randomness_separate(tmp_path,
         assert argv[argv.index("--population") + 1] == tmp_path / "s4/repeat-population.json"
     assert spec["same_backbone"] == ["DQ"] and spec["practical"] == ["QR"]
     assert sorted(seen) == [(1, False), (3, False), (3, True)]
+
+
+def test_selected_policy_methods_continue_from_their_own_checkpoint(tmp_path, monkeypatch):
+
+    sys_path = Path(__file__).resolve().parents[2] / "tools"
+    monkeypatch.syspath_prepend(str(sys_path))
+    import run_memory_control_v13_rounds as rounds
+
+    root = tmp_path
+    base, weights = root / "r1", root / "weights"
+    methods = ["DQ", "NET-U"]
+    for path in ("dev150-results.json", "tune605-results.json"):
+        rounds.publish(base / path, {"deployments": dict.fromkeys(methods)})
+    selection = base / "next.json"
+    rounds.publish(selection, dict(methods=methods, from_feedback=6000, reason="DEV test fixture"))
+    args = SimpleNamespace(
+        root=root,
+        weights=weights,
+        fit_seed=11,
+        acquisition_seed=11,
+        policy_selection=selection,
+        recipe=dict(feedback_checkpoints=[6000, 12000, 24000]),
+        until=12000,
+        warm=root / "warm-11",
+        s1=root / "s1/checkpoint",
+        frozen_data=False,
+        refit_only=True,
+    )
+    parents = {}
+    for m in methods:
+        parent = weights / f"a11-f11-{m}-6000"
+        (parent / "checkpoint").mkdir(parents=True)
+        (parent / "checkpoint/control.pt").touch()
+        rounds.publish(
+            parent / "run.json",
+            dict(
+                status="completed",
+                reload_scores_equal=True,
+                contract=dict(supervision_mode=rounds.OBJECTIVES[m], seed=11, probe=False),
+            ),
+        )
+        parents[m] = parent / "checkpoint"
+    monkeypatch.setattr(rounds, "exposure", lambda f: 2000 if f == args.warm else 4000)
+    bought = {}
+
+    def collect(_, pool, calls, stage, mode, prior, sampler):
+        assert (calls, stage, mode, sampler) == (6000, 2, "uniform", None)
+        bought[pool] = prior
+
+    monkeypatch.setattr(rounds, "collect", collect)
+    fitted = {}
+
+    def fit(_, name, pool, parent, objective, scale):
+        assert bought[pool] == parent and scale == 1912
+        fitted[name] = objective
+        return weights / name / "checkpoint"
+
+    monkeypatch.setattr(rounds, "fit", fit)
+    rounds.selected_policy_round(args, "a11-f11", 1912)
+    assert len(bought) == 2 and set(bought.values()) == set(parents.values())
+    assert set(fitted.values()) == {"direct", "net_uniform"}

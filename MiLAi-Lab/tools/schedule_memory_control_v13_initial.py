@@ -173,7 +173,10 @@ def run_window(args, root):
                     args.attach_pq_pid, "milai_lab.runners.control_policy_iteration", root
                 )
             try:
-                units = [] if args.window == "reference" else [args.window]
+                if args.window == "policy":
+                    units = ["pq", "fit", "evaluate"]
+                else:
+                    units = [] if args.window == "reference" else [args.window]
                 activate(root, units, reason=f"R1 {args.window} window", serial=True)
                 if fd is not None:
                     select.select([fd], [], [])
@@ -188,7 +191,7 @@ def run_window(args, root):
 def advance(args):
     import fcntl
 
-    from milai_lab.runners.v13_phase import activate, state
+    from milai_lab.runners.v13_phase import UNITS, activate, state
 
     # Parked neural fits retain their own process state. Only this experiment's future
     # guarded work is admitted by the manifest. Existing Reader service is never leased here.
@@ -196,6 +199,9 @@ def advance(args):
     with (root / ".phase-advance.lock").open("a") as owner:
         fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
         while True:
+            if read(root / "resource-choice.json").get("mode") == "parallel_authorized":
+                activate(root, UNITS, parallel=True, reason="existing explicit resource choice")
+                return
             phase = read(root / "initial-schedule.json").get("phase")
             if (
                 read(root / "weights/s1/run.json").get("status") == "completed"
@@ -238,7 +244,9 @@ if __name__ == "__main__":
     p.add_argument("--ref-result", type=Path)
     p.add_argument("--ref-pid", type=int)
     p.add_argument("--s1-pid", type=int)
-    p.add_argument("--window", choices=("reference", "pq", "qr", "fit", "evaluate", "reader"))
+    p.add_argument(
+        "--window", choices=("reference", "pq", "qr", "fit", "evaluate", "reader", "policy")
+    )
     p.add_argument("--attach-pq-pid", type=int)
     p.add_argument("worker", nargs=argparse.REMAINDER)
     args = p.parse_args()

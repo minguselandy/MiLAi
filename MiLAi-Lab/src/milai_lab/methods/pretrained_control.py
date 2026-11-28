@@ -59,7 +59,8 @@ class PretrainedControl(nn.Module):
             for _ in range(4)
         )
         self.counters: Counter[str] = Counter()
-        self.counters.update(input_tokens=0, padded_tokens=0, forwards=0, forward_gpu_ms=0.0)
+        self.counters.update(input_tokens=0, padded_tokens=0, forwards=0, forward_gpu_ms=0.0,
+                             scored_read_objects=0)
         self.to(device)
 
     @property
