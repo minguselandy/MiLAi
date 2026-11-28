@@ -12,7 +12,7 @@ from statistics import fmean, median
 from dispatch_memory_control_v13 import dispatch, order_contract, schedule
 from milai_lab.datasets.memory_control_report import write_json
 from milai_lab.scorers.memory_control_episode_metrics import _primary_group_quality, input_result
-from report_memory_control_v13_curves import point
+from report_memory_control_v13_curves import export_cost_table, point
 from report_memory_control_v13_deployment import paired_dev_contrast, summarize_run
 from report_memory_control_v13_project_cost import aggregate
 from run_memory_control_v13_rounds import (
@@ -392,6 +392,8 @@ def readout(args):
     write_json(args.runs.parent / "project-reader-costs.json", aggregate(root))
     if args.cohort == "curve" and args.scored_objects == 8:
         write_json(args.runs.parent / "training-stage-costs.json", stage_costs(root, args.seed))
+        points = [json_file(args.runs.parent / "curve-points" / (name + ".json")) for name in usage]
+        export_cost_table(args.runs.parent, points, [rows["B1"], rows["Frozen-GTE"]])
 
 
 if __name__ == "__main__":
