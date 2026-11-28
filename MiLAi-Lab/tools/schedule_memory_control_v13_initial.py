@@ -181,7 +181,11 @@ def run_window(args, root):
                 if fd is not None:
                     select.select([fd], [], [])
                 else:
-                    subprocess.run(args.worker, check=True)  # noqa: S603
+                    # Keep admission owned by the live worker even if its supervising shell exits.
+                    holds = (owner.fileno(),)
+                    if args.window != "reference":
+                        holds += (native.fileno(), resource.fileno())
+                    subprocess.run(args.worker, check=True, pass_fds=holds)  # noqa: S603
             finally:
                 activate(root, [], reason=f"R1 {args.window} window closed", serial=True)
                 if fd is not None:
@@ -210,6 +214,11 @@ def advance(args):
                 from run_memory_control_v13_rounds import exposure
 
                 if exposure(root / "warm-11") == 2000:
+                    if args.ref_result and read(args.ref_result).get("optimizer_updates") == 10000:
+                        # Existing V13 clients can finish their registered queue after native REF.
+                        # R1 finite-window owners above use their own bounded command and lease.
+                        activate(root, UNITS, serial=True, reason="completed native REF and S1")
+                        return
                     activate(
                         root,
                         [],

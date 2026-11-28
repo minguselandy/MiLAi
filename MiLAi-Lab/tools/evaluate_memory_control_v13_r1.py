@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
+from statistics import fmean
 
 from dispatch_memory_control_v13 import dispatch, order_contract, schedule
 from milai_lab.datasets.memory_control_report import write_json
+from milai_lab.scorers.memory_control_episode_metrics import _primary_group_quality, input_result
 from report_memory_control_v13_curves import point
 from report_memory_control_v13_deployment import paired_dev_contrast, summarize_run
 from report_memory_control_v13_project_cost import aggregate
@@ -50,6 +52,7 @@ def register(args):
     verified = json_file(train / "verified-6000.json")
     if (
         not verified["comparison_to_live_scores"]
+        or not verified.get("complete_resume_binding")
         or json_file(qr / "training.json")["calls"] != 6000
         or not (train / "resume-6000.pt").is_file()
     ):
@@ -200,18 +203,31 @@ def stage_costs(root, seed):
             gpu_peak_bytes=fit["cuda_peak_bytes"],
             job_seconds=sum(w["wall_seconds"] for w in windows if "wall_seconds" in w),
         )
+    warm_roots, warm_groups = set(), set()
+    for path in (root / f"warm-{seed}/packs").glob("*.json.gz"):
+        with gzip.open(path) as f:
+            record = json.load(f)
+        warm_roots.add(record["root_state_id"])
+        warm_groups.add((record["source"], record["native_group_id"]))
     pools = {}
     for name in ("PQ-U", "PQ-A"):
         folder = root / "collection" / f"a{seed}-{name}-6000"
         usage = json_file(folder / "progress.json")
         computation = [json_file(p) for p in (folder / "compute").glob("*.json")]
         pricing = Counter()
+        measured_roots, measured_groups = set(), set()
         for path in (folder / "packs").glob("*.json.gz"):
             with gzip.open(path) as f:
                 row = json.load(f)
+            measured_roots.add(row["root_state_id"])
+            measured_groups.add((row["source"], row["native_group_id"]))
             pricing.update(row.get("dry_run_pricing", {}))
         pools[name] = dict(
             progress=usage,
+            new_roots=len(measured_roots),
+            new_pack_native_groups=len(measured_groups),
+            cumulative_feedback_roots=len(warm_roots | measured_roots),
+            cumulative_feedback_native_groups=len(warm_groups | measured_groups),
             observed_all_candidate_forward_gpu_ms=sum(
                 c["controller_forward_gpu_ms"] for c in computation
             ),
@@ -227,13 +243,14 @@ def stage_costs(root, seed):
                 c["controller_gpu_residency_hours"] for c in computation
             ),
         )
+    s1 = Path(fits[f"{tag}-warm-direct"]["parent"]).parent
     return dict(
         physical_pools=pools,
         fits=fits,
         rule="Uniform 4k feedback is shared by DQ, PQ-U, TIE-U and NET-U. Count it once.",
         s1_prefix={
             k: v
-            for k, v in json_file(root / "weights/s1/run.json").items()
+            for k, v in json_file(s1 / "run.json").items()
             if k
             in {
                 "optimizer_updates",
@@ -245,6 +262,55 @@ def stage_costs(root, seed):
             }
         },
     )
+
+
+def group_examples(runs, names):
+    """Retain native-group quality drops on measured pairs, with their actual read counts."""
+    if "B1" not in names:
+        return {}
+    from report_memory_control_v13_deployment import action_counts
+
+    proto, baseline = input_result(runs / "B1")
+    groups = defaultdict(list)
+    for t in proto["population"]["tasks"]:
+        if str(t["task_id"]) not in proto["population"].get("predeclared_unevaluable_tasks", {}):
+            groups[t["dataset"], t["native_group"]].append(t["task_id"])
+    examples = {}
+    for name in sorted(set(names) - {"B1"}):
+        _, observed = input_result(runs / name)
+        by_source = defaultdict(list)
+        for (source, group), ids in groups.items():
+            left = [observed[tid] for tid in ids]
+            right = [baseline[tid] for tid in ids]
+            left_q, right_q = [
+                _primary_group_quality(source, a, failure_zero=False) for a in (left, right)
+            ]
+            if left_q and right_q:
+                delta = fmean(left_q) - fmean(right_q)
+                by_source[source].append(
+                    dict(
+                        native_group=group,
+                        task_ids=ids,
+                        quality_delta=delta,
+                        candidate_quality=fmean(left_q),
+                        baseline_quality=fmean(right_q),
+                        candidate_actions=[action_counts(a) for a in left],
+                        baseline_actions=[action_counts(a) for a in right],
+                    )
+                )
+        examples[name] = {
+            s: dict(
+                observed_groups=len(items),
+                groups_with_lower_quality=sum(x["quality_delta"] < 0 for x in items),
+                largest_observed_drop=min(
+                    (x for x in items if x["quality_delta"] < 0),
+                    key=lambda x: x["quality_delta"],
+                    default=None,
+                ),
+            )
+            for s, items in by_source.items()
+        }
+    return examples
 
 
 def readout(args):
@@ -305,6 +371,7 @@ def readout(args):
             deployments=rows,
             usage=usage,
             contrasts=contrasts,
+            observed_native_group_examples_against_B1=group_examples(args.runs, rows),
             scored_objects=args.scored_objects,
             protocol="original_fixed_pool"
             if args.scored_objects == 8

@@ -192,7 +192,7 @@ def first_stage(args):
                     "--checkpoint",
                     model,
                     "--device",
-                    "cuda",
+                    "cuda" if method == "QR" else "cpu",
                     "--utility-lambda",
                     0.05,
                     "--result",

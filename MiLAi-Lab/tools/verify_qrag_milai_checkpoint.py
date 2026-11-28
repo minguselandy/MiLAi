@@ -228,6 +228,37 @@ def verify(args):
         torch.testing.assert_close(
             utilities.cpu(), torch.tensor(probe["saved_live_scores"]), rtol=1e-6, atol=1e-7
         )
+    resume_binding = None
+    resume = args.run / f"resume-{claims}.pt"
+    if resume.exists():
+        saved = torch.load(resume, map_location="cpu", mmap=True, weights_only=True)
+        optim = saved["optimizer"]["state"]
+        max_step = max(int(v["step"]) for v in optim.values() if "step" in v)
+        if (
+            saved["contract"] != cfg
+            or saved["training"] != training
+            or saved["architecture"] != snapshot
+            or saved["probe"] != probe
+            or cfg["schedule_calls"] != 24000
+            or max_step != training["optimizer_updates"]
+            or saved["target"].keys() != model.state_dict().keys()
+            or not torch.is_tensor(saved["rng_cpu"])
+        ):
+            raise ValueError("Complete QR resume differs from the measured trajectory or actor")
+        resume_binding = dict(
+            path=str(resume),
+            bytes=resume.stat().st_size,
+            schedule_calls=cfg["schedule_calls"],
+            planned_updates=cfg["planned_updates"],
+            optimizer_updates=max_step,
+            adam_state_entries=len(optim),
+            through_roster_position=training["through_roster_position"],
+            paid_exposure=claims,
+            embedded_online_actor="actor" in saved,
+            target_tensors=len(saved["target"]),
+            gpu_rng=saved["rng_gpu"] is not None,
+        )
+        del saved
     write_json(
         args.run / f"verified-{claims}.json",
         dict(
@@ -246,6 +277,7 @@ def verify(args):
             selected_action=online["actions"][utilities.argmax().item()]["id"],
             reloaded_score_count=len(utilities),
             comparison_to_live_scores=bool(probe),
+            complete_resume_binding=resume_binding,
             controller_gpu_ms=model.counters["forward_gpu_ms"],
         ),
     )
