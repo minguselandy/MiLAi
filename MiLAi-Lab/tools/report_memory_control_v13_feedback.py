@@ -72,6 +72,8 @@ def per_round(directory):
             "reader_input_tokens",
             "reader_output_tokens",
             "reader_cached_tokens",
+            "reader_lease_wait_ms",
+            "reader_wall_ms",
             "reader_client_wall_ms",
             "controller_gpu_ms",
             "controller_wall_ms",
@@ -86,6 +88,7 @@ def per_round(directory):
                     resources[name]["exposed_observations"] += 1
                     resources[name]["exposed_total"] += value
                 if r.get("actual_requests"):
+                    resources[name]["new_request_receipts_observed"] += 1
                     resources[name]["new_request_total"] += value
     headroom = defaultdict(list)
     populations = defaultdict(Counter)
