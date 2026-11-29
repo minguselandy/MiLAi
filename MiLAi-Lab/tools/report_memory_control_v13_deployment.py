@@ -261,6 +261,31 @@ def summarize_run(path):
     return dict(path=str(path.resolve()), **results, **billing)
 
 
+def reader_tariff_savings(candidate, baseline):
+    """Bounds for Reader-only linear input/output tariffs, without assuming a price ratio."""
+    savings = {}
+    for key in ("reader_input_tokens", "reader_output_tokens"):
+        for run in (candidate, baseline):
+            stat = run.get("resources", {}).get(key, {})
+            if (
+                run.get("reader_charge_lower_bound_only")
+                or run.get("actual_reader_calls") is None
+                or stat.get("n") != run["actual_reader_calls"]
+                or stat.get("total") is None
+            ):
+                return None
+        denominator = baseline["resources"][key]["total"]
+        if denominator <= 0:
+            return None
+        savings[key] = 1.0 - candidate["resources"][key]["total"] / denominator
+    return dict(
+        token_savings=savings,
+        possible_savings_range=[min(savings.values()), max(savings.values())],
+        scope="Reader-only workload at common nonnegative per-input and per-output prices, "
+        "with no separate cache or fixed fee. Prices are unspecified.",
+    )
+
+
 def paired_dev_contrast(candidate, baseline, repeats):
     """Compare two completed DEV deployments on their common roster."""
     left, right = Path(candidate["path"]), Path(baseline["path"])
@@ -298,6 +323,7 @@ def paired_dev_contrast(candidate, baseline, repeats):
     base_lo, base_hi = baseline["macro_range_points"]
     contrast["difference_range_given_unobserved"] = [lo - base_hi, hi - base_lo]
     contrast["quality_observations_complete"] = lo == hi and base_lo == base_hi
+    contrast["reader_linear_tariff_sensitivity"] = reader_tariff_savings(candidate, baseline)
     return contrast
 
 
