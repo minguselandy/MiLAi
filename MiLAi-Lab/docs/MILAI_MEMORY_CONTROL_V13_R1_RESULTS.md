@@ -233,6 +233,8 @@ DQ 每题实际评分读对象数从 29.3 增至 64.9，控制器前向从 264.9
 
 该阶段共记录 3,552 个质量和成本共同有效的动作对。1,586 个 READ/HANDOFF 比较中，1,406 个实测读取净负，其中有 1,280 个质量平局。该分母来自新的自身策略状态及终局测量。采集墙钟 7,361.93 秒，控制器驻留 2.0445 GPU 小时，实际前向 778.67 GPU 秒。收齐后 DQ 从自己的 6k 权重开始在新包上做 150 次优化更新。此时项目累计 28,003 次新请求，均有不同的 provider 响应 ID。[DQ 12k 训练包](/cra/milai-experiments/v13-qrag/r1/collection/a11-DQ-12000/progress.json) [本时点费用](/cra/milai-experiments/v13-qrag/r1/dq-12000-collection-project-costs.json)
 
+09:49，DQ 12k 完成 150 次更新和 4,788 次根曝光，训练循环实测 964.92 秒。保存后重载评分一致，完整权重为 1,225,567,111 字节。随后 PQ-A 接入同一串行窗口，采样与完整续跑均绑定其自己的 PQ-A 6k actor。两个 12k 结果回答完整训练流程效果，6k 的共同池实验保留作采样机制比较。[DQ 12k 训练收据](/cra/milai-experiments/v13-qrag/fits/r1-a11-f11-DQ-12000/run.json) [PQ-A 12k 采集合同](/cra/milai-experiments/v13-qrag/r1/collection/a11-PQ-A-12000/round.json)
+
 ## 执行入口和当前结论
 
 以下路径相对本 R1 的 MiLAi-Lab 工作树。实验解释器为既有 verification-env-v1/bin/python。资源 owner 交接后，第一阶段入口按已登记的相同路径恢复，执行固定池、同数据拟合、QR 6k、同期 DEV150 与开发诊断。Reader 成本使用现有账本，训练、派发及评价的原始产物留在持久实验目录。两个结果目标的拟合不会增加训练 Reader 调用。
@@ -260,4 +262,4 @@ export CUDA_VISIBLE_DEVICES="${MILAI_CTRL_GPU:?use assigned controller GPU}"
 
 在 12k 或 24k 真实开发读出选定最终训练点后，`tools/finalize_memory_control_v13_r1.py` 接入同一套注册、拟合与评价器。其 `select` 对已选方法的五个相同 λ 机会轮换 CALIBRATION，冻结读出后做完整 TUNE605。`repeat` 从现有 29/47 的 S1 权重重放所选方法的冻结数据链，沿用 seed 11 选定的 λ，并输出原有独立确认程序读取的 selection 文件。`transfer` 在 512、1,024 两档预算内分别轮换最终模型和实际基线，在 2,048 预算内轮换严格 R2、严格 R3、最低可用与最高可用粒度。原 2,048 学习策略的质量比较使用已付完整 TUNE 投影。该设计共计最多 1,200 次新增评价，直接对照报告各来源相同对象首步级别不同且终端 wire 相同的数量。`aligned-point` 在已曝光的 36 个开发组上，按各自训练标签实际使用的 continuation 重建有限动作对。12k 两个方法的这项开发评价合计最多 312 次新请求，已有终端回复仅在原生协议和完整 wire 相容时复用。[12k 对齐诊断登记](/cra/milai-experiments/v13-qrag/r1/12k-aligned-decision.json)
 
-截至 2026-11-29 09:33，DQ 的 12k 采集已关闭并开始拟合。PQ-A 的自身策略采集、两臂同期评价、后续 24k 决策与独立确认仍待实际结果。
+截至 2026-11-29 09:55，DQ 的 12k 权重已发布，PQ-A 已获得 234 次本轮新增曝光。两臂同期任务读出、24k 决策和独立确认等待相应产物关闭。[PQ-A 采集进度](/cra/milai-experiments/v13-qrag/r1/collection/a11-PQ-A-12000/progress.json)
