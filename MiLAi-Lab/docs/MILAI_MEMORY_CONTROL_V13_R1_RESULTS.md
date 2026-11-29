@@ -250,6 +250,8 @@ DQ 每题实际评分读对象数从 29.3 增至 64.9，控制器前向从 264.9
 | 正优先级 / 预留随机 / 零分回退曝光 | 0 / 6,000 / 0 | 3,110 / 1,502 / 1,388 |
 | 已记录控制器前向秒数 | 778.67 | 2,813.0 |
 
+每臂 6,000 次新物理请求均记录了 Reader 访问等待和客户端计时。DQ 的 Reader lease 等待合计 74.1 秒，客户端调用合计 4,501.3 秒。PQ-A 分别为 71.9 秒和 4,511.7 秒。两者的 Reader 客户端总时长只差约 10 秒，控制器前向和选包成本见上表。两臂新增请求合计消耗 13,209,074 个输入和 764,544 个输出 tokens。[逐臂计时、覆盖与计费汇总](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-12000/acquisition-costs/increments.json)
+
 PQ-A 两次实际采集调用分别记录 11,571.6 和 913.8 秒墙钟。第一次为中断调用，其最后计量之后的尾部资源时长未知。两次合计记录约 3.47 GPU 驻留小时。PQ-A 的真实 TRAIN 包中有 3,627 个质量与成本共同可测的动作对，1,591 个 READ/HANDOFF 比较中有 1,390 个读取净负，其中 1,264 个质量平局。两臂的 12k 采集终点对应全项目 34,003 次已结算新请求，未知费用为零。[PQ-A 采集关闭收据](/cra/milai-experiments/v13-qrag/r1/collection/a11-PQ-A-12000/progress.json) [12k 采集终点账本](/cra/milai-experiments/v13-qrag/r1/policy-12000-collection-project-costs.json)
 
 20:33，PQ-A 12k 完成 150 次更新和 4,788 个根曝光，训练循环 977.13 秒，发布后重载评分一致。采集与拟合都保留 PQ-A 6k 冻结 continuation 的身份。[PQ-A 12k 模型](/cra/milai-experiments/v13-qrag/weights/round-models/r1-a11-f11-PQ-A-12000/checkpoint) [训练收据](/cra/milai-experiments/v13-qrag/fits/r1-a11-f11-PQ-A-12000/run.json)
