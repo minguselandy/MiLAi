@@ -390,10 +390,25 @@ def tune_group_sensitivity(root, methods):
     )
 
 
+def policy_tune_block(path, roster, arm, reader=None):
+    if json_file(path / "run.json")["status"] != "COMPLETED":
+        raise ValueError("A policy TUNE block needs a closed development run")
+    protocol, packets = select_dev_records(*input_result(path), roster)
+    if protocol["arm"] != arm or (reader is not None and reader != protocol["comparison"]):
+        raise ValueError("Policy or Reader changed between TUNE blocks")
+    return protocol["comparison"], packets
+
+
+def join_policy_tune(first, second, full_ids):
+    if first.keys() & second.keys() or (first.keys() | second.keys()) != full_ids:
+        raise ValueError("Policy TUNE blocks must cover every task exactly once")
+    return {**first, **second}
+
+
 def extend_policy_tune(args):
     """Buy only the missing native TUNE groups for already evaluated policy checkpoints."""
     from milai_lab.scorers.memory_control_episode_metrics import _paired_metrics
-    from report_memory_control_v13_deployment import packet_measurements
+    from report_memory_control_v13_deployment import packet_measurements, source_read_usage
     from run_memory_control_v13_rounds import dispatch_development
 
     root = args.root
@@ -410,15 +425,9 @@ def extend_policy_tune(args):
     for method in methods:
         dep = reviewed["deployments"][method]
         path = Path(dep["path"])
-        if json_file(path / "run.json")["status"] != "COMPLETED":
-            raise ValueError("Need closed DEV150 readouts to extend task coverage")
-        protocol, packs = select_dev_records(*input_result(path), screen)
         arm = dep["arm"]
-        if arm != protocol["arm"] or (reader is not None and reader != protocol["comparison"]):
-            raise ValueError("DEV150 policy or Reader mismatch")
+        reader, first[method] = policy_tune_block(path, screen, arm, reader)
         arms[arm["name"]] = arm
-        first[method] = packs
-        reader = protocol["comparison"]
     folder = suite / "tune-extension"
     publish(
         folder / "design.json",
@@ -440,18 +449,8 @@ def extend_policy_tune(args):
     for method in methods:
         arm = reviewed["deployments"][method]["arm"]
         path = paths[arm["name"]]
-        proto, packets = select_dev_records(*input_result(path), outside)
-        if (
-            proto["arm"] != arm
-            or proto["comparison"] != reader
-            or packets.keys() & first[method].keys()
-        ):
-            raise ValueError("Additional TUNE measurements changed policy/Reader or overlap DEV150")
-        joined[method] = {**first[method], **packets}
-        if joined[method].keys() != full_ids:
-            raise ValueError(
-                "Missing complete task dispositions in the combined development result"
-            )
+        _, packets = policy_tune_block(path, outside, arm, reader)
+        joined[method] = join_policy_tune(first[method], packets, full_ids)
         remaining[method] = summarize_run(path)
         vals = packet_measurements(arm, full, joined[method], None)
         pooled[method] = dict(
@@ -478,8 +477,18 @@ def extend_policy_tune(args):
         )
         return {k: v[k] for k in keys}
 
-    comparisons, prior = {}, {}
+    comparisons, prior, previous_changes = {}, {}, {}
     six = json_file(root / "r1/tune605-results.json")["deployments"]
+    previous_point = reviewed["selection"]["from_feedback"]
+    previous_suite = suite.with_name(f"policy-a{args.seed}-f{args.seed}-{previous_point}")
+    prior_tune = previous_suite / "tune-extension/results.json"
+    previous_blocks = {}
+    if previous_point > 6000 and prior_tune.is_file():
+        earlier_screen = json_file(previous_suite / "results.json")["deployments"]
+        previous_blocks = {
+            m: (earlier_screen[m], dep)
+            for m, dep in json_file(prior_tune)["outside_deployments"].items()
+        }
     for i, m in enumerate(methods):
         arm = reviewed["deployments"][m]["arm"]
         for n in methods[:i]:
@@ -491,12 +500,33 @@ def extend_policy_tune(args):
             if proto["comparison"] != reader:
                 raise ValueError("Reader changed between stages")
             prior[m] = contrast(joined[m], observed, arm, proto["arm"])
+        if m in previous_blocks:
+            screened, extra = previous_blocks[m]
+            previous_arm = screened["arm"]
+            if {k: v for k, v in previous_arm.items() if k != "checkpoint"} != {
+                k: v for k, v in arm.items() if k != "checkpoint"
+            }:
+                raise ValueError("Policy stages changed the deployment contract")
+            _, before = policy_tune_block(Path(screened["path"]), screen, previous_arm, reader)
+            _, after = policy_tune_block(Path(extra["path"]), outside, previous_arm, reader)
+            previous_changes[m] = contrast(
+                joined[m], join_policy_tune(before, after, full_ids), arm, previous_arm
+            )
     write_json(
         folder / "results.json",
         dict(
             pooled_native=pooled,
+            source_read_usage={m: source_read_usage(packets) for m, packets in joined.items()},
             comparisons=comparisons,
             quality_and_tokens_since_6k=prior,
+            **(
+                {
+                    "previous_policy_feedback": previous_point,
+                    "quality_and_tokens_since_previous_policy_point": previous_changes,
+                }
+                if previous_changes
+                else {}
+            ),
             outside_deployments=remaining,
             paired_outside={
                 a + "_minus_" + b: paired_dev_contrast(remaining[a], remaining[b], 5000)

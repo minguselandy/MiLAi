@@ -64,7 +64,7 @@ def annotation_diagnostics(groups):
     }
 
 
-def action_counts(packet):
+def action_counts(packet, *, by_level=False):
     trace = packet.get("control", {}).get("trace")
     prefix = packet.get("actual_cold_prefix", [])
     if trace is None:
@@ -78,6 +78,8 @@ def action_counts(packet):
         repeated_object_reads=0,
         r3_after_r2=0,
     )
+    if by_level:
+        counts.update(r2_reads=0, r3_reads=0)
     opened = {}
     for step in trace:
         choice = next((a for a in step["actions"] if a["id"] == step["selected"]), None)
@@ -91,10 +93,33 @@ def action_counts(packet):
         index = choice["parameters"]["index"]
         expanded = bool(choice["parameters"].get("expand_context"))
         counts["reads"] += 1
+        if by_level:
+            counts["r3_reads" if expanded else "r2_reads"] += 1
         counts["repeated_object_reads"] += index in opened
         counts["r3_after_r2"] += expanded and opened.get(index) is False
         opened[index] = expanded
     return counts
+
+
+def source_read_usage(episodes):
+    """Count successful reads and measured input on the same native-source task packets."""
+    tasks = Counter()
+    by_source = defaultdict(lambda: defaultdict(list))
+    for packet in episodes.values():
+        source = packet["dataset"]
+        tasks[source] += 1
+        counts = action_counts(packet, by_level=True)
+        if counts is not None:
+            for axis in ("reads", "r2_reads", "r3_reads", "r3_after_r2", "handoffs"):
+                by_source[source][axis].append(counts[axis])
+        for axis in ("used_material_tokens", "reader_input_tokens", "reader_output_tokens"):
+            value = packet["costs"].get(axis)
+            if isinstance(value, (int, float)):
+                by_source[source][axis].append(value)
+    return {
+        source: dict(tasks=n, measures={k: measured(v) for k, v in by_source[source].items()})
+        for source, n in tasks.items()
+    }
 
 
 def packet_measurements(arm, pop, episodes, load_per_attempt):

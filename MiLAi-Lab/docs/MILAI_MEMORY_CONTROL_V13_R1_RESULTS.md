@@ -1,5 +1,7 @@
 # MiLAi V13-R1 实验结果
 
+截至北京时间 2026-11-30 01:19，6k 八臂同期比较与入选两臂的 12k 读出均已完成。12k 的 DQ、PQ-A 在完整 TUNE605 上分别为 27.76、27.98 分。PQ-A 少用 12.76% 的 Reader 输入，宏质量差的原生组 95% 区间为 [−2.56, +3.09] 个百分点。两个方法各自进入 24k 续训，DQ 的首批 141 次真实反馈已归入 36 个完整包。最终方法和独立确认仍待开发选择。
+
 ## 2026-11-28 接手与费用
 
 北京时间 22:24 接手 V13。原生 REF 训练已正常退出，优化器记录至 10,000。旧调度器、12k 轮次驱动和 QR 训练、读出进程仍在等待。主均匀臂当时没有正式新增包，QR 正式收据为零。R1 从 V13 工作树建立独立分支，使用原有实验目录、S1、warm、角色表、模型和 Reader 服务。训练资源为 GPU2/3 的两张 A100 40 GB，既有 Reader 常驻 GPU0/1。实验按串行窗口执行。下载和新增模型、收据均位于 /cra。使用既有数据别名，实验内容校验关闭 SHA。
@@ -254,6 +256,34 @@ PQ-A 两次实际采集调用分别记录 11,571.6 和 913.8 秒墙钟。第一�
 
 在 12k DEV150 出分前，登记两个方法的完整开发集扩展。DEV150 的 54 个完整原生组复用本轮实际测量，另购 455 题、168 个完整组，各方法新增最多 455 次请求。汇总保留两个窗口的时间和费用归属。在已有的 6k TUNE605 上实际拆分 150 与 455 再重组，精确复现 PQ-A 对 DQ 的质量差、来源分层和原生组区间。[扩展登记](/cra/milai-experiments/v13-qrag/r1/12k-tune-extension-decision.json)
 
+## 12k 自然任务与停止决策
+
+11 月 29 日 20:44，DQ、PQ-A 和 BM25 固定读取四次的 B1 完成同一批 150 题。30 个轮换窗口实际结算 450 次 Reader 请求。21:13，两种学习方法各完成另 455 题，合并后每个方法覆盖相同的 605 题、222 个原生组。下表各质量列均为百分点。TUNE605 三个来源分别有 100 个 MuSiQue 题对、52 篇 QASPER 论文、70 个 Persona。[DEV150 逐臂读出](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-12000/results.json) [完整 TUNE605 配对读出](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-12000/tune-extension/results.json)
+
+| 队列 | 方法 | MuSiQue | QASPER | Persona | 三源宏质量 | Reader 输入 tokens | 读取次数 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| DEV150 | DQ | 16.41 | 32.75 | 24.00 | 24.39 | 220,300 | 620 |
+| DEV150 | PQ-A | 14.67 | 31.27 | 20.00 | 21.98 | 193,018 | 533 |
+| DEV150 | B1 | 14.67 | 25.88 | 24.00 | 21.51 | 181,788 | 600 |
+| TUNE605 | DQ | 19.92 | 36.64 | 26.73 | 27.76 | 871,786 | 2,392 |
+| TUNE605 | PQ-A | 19.69 | 36.04 | 28.22 | 27.98 | 760,159 | 2,068 |
+
+DEV150 上，PQ-A 相对 DQ 的质量差为 −2.41 点，95% 区间 [−8.27, +3.27]。另外 455 题上为 +1.08 点，区间 [−2.27, +4.21]。完整 TUNE605 上为 +0.22 点，区间 [−2.56, +3.09]，Reader 输入节省 12.76%，区间 [10.73%, 14.85%]。这一节省主要来自 Persona（每题 1,935→1,558 tokens）与 QASPER（1,435→1,206）。MuSiQue 每题输入反而从 948 增至 1,004。两种方法有 51 题发出相同的终端请求，其中 14 题的独立回复原生评分不同。共享相同请求的实测回复后，质量差为 +0.84 点，区间 [−1.68, +3.44]。
+
+12k 的 200 道 MuSiQue 题上，两臂实际读取都使用 R2，DQ 读取 698 次，PQ-A 读取 747 次。PQ-A 多用的 11,091 个 Reader 输入 tokens 集中在这个来源。QASPER 上，DQ、PQ-A 分别进行了 535/267 与 463/197 次 R2/R3 读取，PQ-A 少用 46,605 个输入 tokens。Persona 上分别为 151/741 与 126/535 次，PQ-A 少用 76,113 个输入 tokens。三个来源的有符号差正好合为 111,627 个节省的输入 tokens。逐题轨迹完整覆盖 605 题，额外 Reader 请求为零。[逐来源读取粒度与材料用量](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-12000/tune-extension/source-read-usage.json)
+
+在完整 605 题上，从 6k 到 12k，DQ 的质量差为 +0.22 点 [−2.36, +2.76]，输入减少 10.15%。PQ-A 的质量差为 −1.38 点 [−4.07, +1.30]，输入减少 9.16%。PQ-A 的净节省来自 QASPER 少用 101,862 tokens，MuSiQue 和 Persona 则多用 19,677 和 4,794。同期 DEV150 上，计入加载的 p50/p95 时延为 DQ 1,478/2,115 毫秒、PQ-A 1,315/2,192 毫秒、B1 1,032/1,576 毫秒。PQ-A 的中位时延较低，尾部 p95 较高。主学习曲线保持同一原生任务、8 个可评分对象和 2,048-token 预算。[分项成本 CSV](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-12000/learning-curves/checkpoint-costs.csv) [训练曝光曲线](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-12000/learning-curves/exposure.pdf) [推理资源图](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-12000/learning-curves/deployment-resources.png)
+
+在 36 个已曝光开发组的 72 个状态上，分别用各自实际生成训练标签的 6k 策略测量继续读取后的结果。DQ 在 63 个应停状态中全部过读，9 个应读状态全部继续。PQ-A 在 59 个应停状态中过读 53 次，在 13 个应读状态中误停 1 次。有限动作对平均 regret 分别为 0.08988 和 0.06455。DQ 平均高估净收益 0.11974，其中质量差高估贡献 0.10144。PQ-A 相应为 0.02653 和 0.00327，其余 0.02326 来自成本低估。两臂冻结的后续策略不同，分母也随之变化。该结果用于解释完整方法的决策，单独损失的归因沿用 6k 同数据实验。[停止误差与逐臂费用](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-12000/aligned-stopping-results.json)
+
+12k 两臂训练合计新增 12,000 次实际请求。此后的 DEV150、停止诊断与 TUNE 补充评价分别新增 450、162、910 次，全项目至该阶段共结算 35,525 次，未知费用为零。工程目标还需要共同单位的实际总成本和质量非劣证据。[阶段总账](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-12000/tune-extension/project-reader-costs.json)
+
+## 24k 入选与采集
+
+11 月 30 日 01:16，依据完整 TUNE605 和上述停止诊断，将 DQ 和 PQ-A 同时登记到 24k。两者在相同部署预算下均减少了读取，质量区间仍包含有实际意义的收益与损失。此次继续检验更长训练的质量与成本变化，保留 DQ 作均匀采集的直接监督对照。每种方法用自己的 12k 权重采集，各自最多新增 12,000 次训练反馈。三臂同期 DEV150 上限另计 450 次。跨采集种子的采样效率尚无重复证据。[训练登记](/cra/milai-experiments/v13-qrag/r1/selection-a11-24000.json) [DQ 实时收据](/cra/milai-experiments/v13-qrag/r1/collection/a11-DQ-24000/progress.json)
+
+已在 24k 开发结果产生前登记完整 TUNE605 与停止诊断，队列等待本次训练和同期 DEV150 关闭。每个方法另购 455 个未覆盖的开发题，两者合计上限 910 次。诊断使用各自冻结的 12k continuation，两者上限另计 312 次。完整 TUNE 将分别报告相对 6k、相对前一 12k 阶段的原生组配对变化。已用真实 12k 观测重复构造相邻阶段作离线验证，重现既有 6k→12k 各项数值，相同观测的相邻差及区间均为零。[开发读出登记](/cra/milai-experiments/v13-qrag/r1/24k-development-decision.json) [离线核对](/cra/milai-experiments/v13-qrag/r1/verified-policy-tune-stage-comparison.json)
+
 ## 执行入口和当前结论
 
 以下路径相对本 R1 的 MiLAi-Lab 工作树。实验解释器为既有 verification-env-v1/bin/python。资源 owner 交接后，第一阶段入口按已登记的相同路径恢复，执行固定池、同数据拟合、QR 6k、同期 DEV150 与开发诊断。Reader 成本使用现有账本，训练、派发及评价的原始产物留在持久实验目录。两个结果目标的拟合不会增加训练 Reader 调用。
@@ -301,4 +331,4 @@ CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=4 "$PY" tools/report_memory_control_v13_
 
 在 12k 或 24k 真实开发读出选定最终训练点后，`tools/finalize_memory_control_v13_r1.py` 接入同一套注册、拟合与评价器。其 `select` 对已选方法的五个相同 λ 机会轮换 CALIBRATION，冻结读出后做完整 TUNE605。`repeat` 从现有 29/47 的 S1 权重重放所选方法的冻结数据链，沿用 seed 11 选定的 λ，并输出原有独立确认程序读取的 selection 文件。`transfer` 在 512、1,024 两档预算内分别轮换最终模型和实际基线，在 2,048 预算内轮换严格 R2、严格 R3、最低可用与最高可用粒度。原 2,048 学习策略的质量比较使用已付完整 TUNE 投影。该设计共计最多 1,200 次新增评价，直接对照报告各来源相同对象首步级别不同且终端 wire 相同的数量。`aligned-point` 在已曝光的 36 个开发组上，按各自训练标签实际使用的 continuation 重建有限动作对。12k 两个方法的这项开发评价合计最多 312 次新请求，已有终端回复仅在原生协议和完整 wire 相容时复用。[12k 对齐诊断登记](/cra/milai-experiments/v13-qrag/r1/12k-aligned-decision.json)
 
-截至 2026-11-29 20:33，两份 12k 权重已发布并重载，DQ、PQ-A 与 B1 同期 DEV150 已启动。独立确认与 24k 的决策等待真实结果。
+24k 复用上述训练入口，将终点和 selection 文件同步改为 `24000` 与 `selection-a11-24000.json`。12k 完整 TUNE605 补充读出的入口为 `tools/evaluate_memory_control_v13_r1.py --root "$R" --extend-policy-point 12000`，用相同校准前部署复核 24k 时可将终点改为 24000。
