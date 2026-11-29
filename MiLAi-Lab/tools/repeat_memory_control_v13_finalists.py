@@ -287,13 +287,13 @@ def mechanism_readouts(root, first, selected, data, seed):
         )
 
 
-def aligned_readout(root, scope, method, seed, arm, last_round, data):
+def aligned_readout(root, scope, method, seed, arm, last_round, data, *, capture_dir=None):
     """Measure two-action development values under the checkpoint's actual frozen continuation."""
     checkpoint = arm["checkpoint"]
     target = json_file(last_round / "round.json")["continuation_policy_id"]
     if json_file(Path(checkpoint).parent / "run.json")["contract"]["target"][1] != target:
         raise ValueError("A different continuation generated the final fitted targets")
-    aligned = scope / "aligned-evidence" / last_round.name
+    aligned = capture_dir or scope / "aligned-evidence" / last_round.name
     invoke(
         "diagnose_memory_control_v13_evidence.py",
         "--output",

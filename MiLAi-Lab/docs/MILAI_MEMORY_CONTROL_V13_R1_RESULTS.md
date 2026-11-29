@@ -250,4 +250,6 @@ export CUDA_VISIBLE_DEVICES="${MILAI_CTRL_GPU:?use assigned controller GPU}"
   --refit-method TIE-U --refit-method NET-U
 ```
 
+在 12k 或 24k 真实开发读出选定最终训练点后，`tools/finalize_memory_control_v13_r1.py` 接入同一套注册、拟合与评价器。其 `select` 对已选方法的五个相同 λ 机会轮换 CALIBRATION，冻结读出后做完整 TUNE605。`repeat` 从现有 29/47 的 S1 权重重放所选方法的冻结数据链，沿用 seed 11 选定的 λ，并输出原有独立确认程序读取的 selection 文件。`transfer` 保留预算 512/1,024 和包含最低、最高可用级别的粒度部署。`aligned-point` 在已曝光的 36 个开发组上，按各自训练标签实际使用的 continuation 重建有限动作对。12k 两个方法的这项开发评价合计最多 312 次新请求，已有终端回复仅在原生协议和完整 wire 相容时复用。[12k 对齐诊断登记](/cra/milai-experiments/v13-qrag/r1/12k-aligned-decision.json)
+
 截至 2026-11-29 07:30，6k 主表、TUNE605、16 候选迁移均已关闭。DQ、PQ-A 的 12k 串行窗口已获资源。DQ 已从自己的 6k 权重实际采集 62 次新反馈，写出 16 个完整包。[12k 采集进度](/cra/milai-experiments/v13-qrag/r1/collection/a11-DQ-12000/progress.json) 24k、未训练预算及独立确认结论等待后续实测。

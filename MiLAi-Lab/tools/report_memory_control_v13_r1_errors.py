@@ -134,6 +134,7 @@ def report(directory, scores, initializer=None):
         ):
             raise ValueError("Need a completed S1 parent for the initialization comparison")
         model = PretrainedControl.load(initializer, device="cpu").eval()
+    continuation = json.loads((directory / "registration.json").read_text())["continuation"]
     labels = {}
     for path in sorted((directory / "pairs").glob("*.json.gz")):
         case = read_gzip(path)
@@ -172,6 +173,8 @@ def report(directory, scores, initializer=None):
         raw = json.loads(path.read_text())
         if raw["utility_lambda"] != 0.05 or raw["cost_scale"] != 1912.0:
             raise ValueError("Incompatible utility scale")
+        if raw["measured_continuation"] != continuation:
+            raise ValueError("Prediction readout belongs to a different measured continuation")
         rows = raw.get("pair_sampling_signal", raw)["rows"]
         seen = set()
         for r in rows:
@@ -223,7 +226,8 @@ def report(directory, scores, initializer=None):
                 for m, v, limits in zip(metrics, delta.mean(axis=0), ci.tolist(), strict=True)
             }
     return dict(
-        scope="Previously exposed two-action DEV states, fixed pi0 continuation",
+        scope="Previously exposed two-action DEV states under the recorded frozen continuation",
+        measured_continuation=continuation,
         uncertainty="5000 paired draws of native groups stratified by source; group mean",
         new_reader_requests=0,
         **(

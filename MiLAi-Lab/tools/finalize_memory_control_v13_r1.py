@@ -202,26 +202,54 @@ def transfers(args, scope):
 
 
 def aligned(args, scope):
-    selection = json_file(scope / "frozen-candidates.json")
-    for method in dict.fromkeys((selection["final"], selection["same_backbone"])):
-        if method in OBJECTIVES:
-            point = json_file(
-                args.root / "r1/curve-points" / f"r1-a11-f11-{method}-{args.point}.json"
-            )
-            aligned_readout(
-                args.root,
-                scope,
-                method,
-                11,
-                selection["families"][method]["arms"][0],
-                Path(point["acquisition_paths"][-1]),
-                args.data,
-            )
+    root = args.root
+    if args.action == "aligned-point":
+        suite = root / f"r1/policy-a11-f11-{args.point}"
+        study = json_file(suite / "results.json")
+        arms = {
+            method: study["deployments"][method]["arm"] for method in study["selection"]["methods"]
+        }
+        scope = suite
+    else:
+        selection = json_file(scope / "frozen-candidates.json")
+        arms = {
+            m: selection["families"][m]["arms"][0]
+            for m in (selection["final"], selection["same_backbone"])
+            if m in OBJECTIVES
+        }
+    summaries = {}
+    for method, arm in arms.items():
+        point = json_file(root / "r1/curve-points" / f"r1-a11-f11-{method}-{args.point}.json")
+        last_round = Path(point["acquisition_paths"][-1])
+        capture = root / "r1/aligned-evidence" / last_round.name
+        aligned_readout(root, scope, method, 11, arm, last_round, args.data, capture_dir=capture)
+        result = json_file(scope / f"evidence-{method}-f11.json")
+        # The labels of each method are conditional on its own generating policy.
+        rows = result["pair_sampling_signal"]["rows"]
+        costs = json_file(capture / "capture.json")
+        summaries[method] = dict(
+            capture=str(capture),
+            training_target=result["fit_target"],
+            measured_continuation=result["measured_continuation"],
+            utility_lambda=result["utility_lambda"],
+            observed_states=len(rows),
+            overreads=sum(r["native_net_gap"] < 0 and r["prefers_read"] for r in rows),
+            false_stops=sum(r["native_net_gap"] > 0 and not r["prefers_read"] for r in rows),
+            profitable_handoffs=sum(r["native_net_gap"] < 0 for r in rows),
+            profitable_reads=sum(r["native_net_gap"] > 0 for r in rows),
+            regret_mean=sum(r["finite_pair_regret"] for r in rows) / len(rows) if rows else None,
+            signed_all=result["pair_sampling_signal"]["all_before_signed_error"],
+            source_overread=result["overread_utility_error"],
+            costs=costs,
+        )
+    publish(scope / "aligned-stopping-results.json", summaries)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("select", "repeat", "transfer", "aligned"))
+    parser.add_argument(
+        "action", choices=("select", "repeat", "transfer", "aligned", "aligned-point")
+    )
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--point", type=int, choices=(12000, 24000), required=True)
     parser.add_argument(
@@ -237,7 +265,15 @@ if __name__ == "__main__":
     args.root = args.root.resolve()
     if args.repeat_task_cap < 1:
         parser.error("Use a positive fit-repeat task allowance")
-    scope = args.root / "r1" / f"final-{args.point}"
+    scope = (
+        args.root
+        / "r1"
+        / (
+            f"policy-a11-f11-{args.point}"
+            if args.action == "aligned-point"
+            else f"final-{args.point}"
+        )
+    )
     scope.mkdir(parents=True, exist_ok=True)
     with (scope / ".owner.lock").open("a") as owner:
         fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -246,4 +282,5 @@ if __name__ == "__main__":
             "repeat": repeat_selected,
             "transfer": transfers,
             "aligned": aligned,
+            "aligned-point": aligned,
         }[args.action](args, scope)
