@@ -122,6 +122,85 @@ def source_read_usage(episodes):
     }
 
 
+def paired_musique_sufficiency(policy, baseline, roster):
+    """Attribute the observed pair-F1 difference to the two deployments' sufficiency gates."""
+    groups = defaultdict(list)
+    for task in roster["tasks"]:
+        if task["dataset"] == MUSIQUE:
+            groups[task["native_group"]].append(task["task_id"])
+    names = {
+        (True, True): "both_pass",
+        (True, False): "policy_only",
+        (False, True): "baseline_only",
+        (False, False): "neither_passes",
+    }
+    cells = {name: [] for name in names.values()}
+    passes = {"policy": 0, "baseline": 0}
+    variants = {
+        label: {"answerable": defaultdict(list), "unanswerable": defaultdict(list)}
+        for label in passes
+    }
+    unavailable = roster.get("predeclared_unevaluable_tasks", {})
+    missing = excluded = 0
+    for group, ids in groups.items():
+        if len(ids) != 2 or any(
+            tid not in run or (run[tid]["dataset"], run[tid]["native_group"]) != (MUSIQUE, group)
+            for tid in ids
+            for run in (policy, baseline)
+        ):
+            raise ValueError("MuSiQue comparison requires identical complete native pairs")
+        if any(str(tid) in unavailable for tid in ids):
+            excluded += 1
+            continue
+        pairs = [[run[i] for i in ids] for run in (policy, baseline)]
+        metrics = [[(p.get("grade") or {}).get("native_metrics") for p in pair] for pair in pairs]
+        if not all(m and "gold_answerable" in m for pair in metrics for m in pair):
+            missing += 1
+            continue
+        if [m["gold_answerable"] for m in metrics[0]] != [m["gold_answerable"] for m in metrics[1]]:
+            raise ValueError("MuSiQue comparison changed its native answerability labels")
+        first, second = [musique_pair(pair) for pair in metrics]
+        name = names[bool(first["group_sufficiency"]), bool(second["group_sufficiency"])]
+        cells[name].append(
+            first["group_answer_sufficiency_f1"] - second["group_answer_sufficiency_f1"]
+        )
+        for label, pair, natives, gate in zip(
+            ("policy", "baseline"), pairs, metrics, (first, second), strict=True
+        ):
+            passes[label] += int(gate["group_sufficiency"])
+            for row, m in zip(pair, natives, strict=True):
+                variant = "answerable" if m["gold_answerable"] else "unanswerable"
+                measures = variants[label][variant]
+                measures["sufficiency_correct"].append(int(m["sufficiency_correct"]))
+                counts = action_counts(row)
+                if counts is not None:
+                    measures["reads"].append(counts["reads"])
+                tokens = row.get("costs", {}).get("reader_input_tokens")
+                if isinstance(tokens, int):
+                    measures["reader_input_tokens"].append(tokens)
+    observed = len(groups) - missing - excluded
+    return dict(
+        paired_groups=observed,
+        predeclared_unevaluable_groups=excluded,
+        groups_without_joint_native_grades=missing,
+        gate_passes=dict(passes),
+        variants={
+            label: {
+                variant: {k: measured(v) for k, v in stats.items()}
+                for variant, stats in members.items()
+            }
+            for label, members in variants.items()
+        },
+        cells={
+            k: dict(
+                groups=len(v), contribution_points=100 * sum(v) / observed if observed else None
+            )
+            for k, v in cells.items()
+        },
+        scope="Descriptive contributions to observed MuSiQue pair quality in percentage points.",
+    )
+
+
 def packet_measurements(arm, pop, episodes, load_per_attempt):
     groups = defaultdict(list)
     costs = defaultdict(list)

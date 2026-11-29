@@ -408,7 +408,11 @@ def join_policy_tune(first, second, full_ids):
 def extend_policy_tune(args):
     """Buy only the missing native TUNE groups for already evaluated policy checkpoints."""
     from milai_lab.scorers.memory_control_episode_metrics import _paired_metrics
-    from report_memory_control_v13_deployment import packet_measurements, source_read_usage
+    from report_memory_control_v13_deployment import (
+        packet_measurements,
+        paired_musique_sufficiency,
+        source_read_usage,
+    )
     from run_memory_control_v13_rounds import dispatch_development
 
     root = args.root
@@ -475,7 +479,10 @@ def extend_policy_tune(args):
         v = _paired_metrics(
             full, (a,), (b,), (aa.get("seed"),), (ba.get("seed"),), repeats=5000, seed=20261125
         )
-        return {k: v[k] for k in keys}
+        return {
+            **{k: v[k] for k in keys},
+            "musique_pair_gates": paired_musique_sufficiency(a, b, full),
+        }
 
     comparisons, prior, previous_changes = {}, {}, {}
     six = json_file(root / "r1/tune605-results.json")["deployments"]

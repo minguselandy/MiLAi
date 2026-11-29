@@ -298,3 +298,42 @@ def test_completed_reader_components_need_matching_counts_and_provider_totals():
     assert "vllm_cached_prompt_tokens" not in timing.interval(
         before, dict(after, computed_prompt_tokens_sum=130), 2, costs
     )
+
+
+def test_musique_gate_contributions_keep_native_pairs_and_exclusions(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    from report_memory_control_v13_deployment import paired_musique_sufficiency
+
+    tasks, policy, baseline = [], {}, {}
+    for group, (left_gate, right_gate) in enumerate(
+        [(True, True), (True, False), (False, True), (False, False), (True, True)]
+    ):
+        for answerable in (True, False):
+            tid = 2 * group + int(answerable)
+            task = dict(task_id=tid, dataset="musique_full", native_group=str(group))
+            tasks.append(task)
+            for run, gate, f1 in ((policy, left_gate, 0.8), (baseline, right_gate, 0.4)):
+                native = dict(
+                    gold_answerable=answerable,
+                    sufficiency_correct=answerable or gate,
+                    answer_f1=f1,
+                    answer_em=0.0,
+                    support_f1=0.0,
+                )
+                run[tid] = dict(task, grade={"native_metrics": native}, costs={})
+    roster = dict(tasks=tasks, predeclared_unevaluable_tasks={"8": "excluded member"})
+    result = paired_musique_sufficiency(policy, baseline, roster)
+    assert result["paired_groups"] == 4 and result["predeclared_unevaluable_groups"] == 1
+    assert result["gate_passes"] == {"policy": 2, "baseline": 2}
+    assert {k: v["groups"] for k, v in result["cells"].items()} == {
+        "both_pass": 1,
+        "policy_only": 1,
+        "baseline_only": 1,
+        "neither_passes": 1,
+    }
+    assert sum(c["contribution_points"] for c in result["cells"].values()) == pytest.approx(20)
+    policy[0]["grade"] = None
+    incomplete = paired_musique_sufficiency(policy, baseline, roster)
+    assert (
+        incomplete["paired_groups"] == 3 and incomplete["groups_without_joint_native_grades"] == 1
+    )
