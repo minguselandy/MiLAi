@@ -380,6 +380,54 @@ def read_curve_point(path):
     return row
 
 
+def check_dev_curve_lineage(rows, baselines, canonical):
+    """Check common native tasks and immutable training prefixes across R1 window schedules."""
+    if (canonical.get("role"), canonical.get("v13_role")) != ("dev", "curve"):
+        raise ValueError("Expected the registered natural development curve roster")
+    reference_reader = None
+    series = {}
+    for row in rows:
+        series.setdefault((row["method"], row["acquisition_seed"], row["fit_seed"]), []).append(row)
+    deployments = [(r["deployment"], r["cohort"]) for r in rows] + [(b, None) for b in baselines]
+    for deployment, saved in deployments:
+        proto = read(Path(deployment["path"]) / "protocol.json")
+        cohort = proto["population"]
+        if saved is not None and (saved != cohort or deployment["arm"] != proto["arm"]):
+            raise ValueError("Curve point and measured deployment disagree")
+        if cohort != canonical:
+            order = cohort.get("v13_dispatch") or {}
+            names = [a["name"] for a in cohort.get("arms", [])]
+            if (
+                order.get("protocol") != "native_task_windows_balanced_order_v1"
+                or sorted(names) != sorted(order.get("base_arms", []))
+                or len(names) != len(set(names))
+                or cohort != dict(canonical, arms=cohort["arms"], v13_dispatch=order)
+            ):
+                raise ValueError("Curve stages changed the native allocation")
+        if reference_reader is not None and proto["comparison"] != reference_reader:
+            raise ValueError("Curve stages changed the Reader, delivery or scorer")
+        reference_reader = proto["comparison"]
+        if deployment["arm"].get("deployment_scored_objects", 8) != 8:
+            raise ValueError("Candidate-transfer deployments belong in their own readout")
+    for chain in series.values():
+        previous = None
+        for row in sorted(chain, key=lambda r: r["usage"]["exposure"]):
+            if previous is not None:
+                for field in ("acquisition_paths", "fit_paths"):
+                    prior = previous[field]
+                    if row[field][: len(prior)] != prior:
+                        raise ValueError(
+                            "Acquisition or fitted prefix changed within a learning curve"
+                        )
+                ignore = {"name", "checkpoint", "feedback_calls"}
+                if previous["qr_path"] != row["qr_path"] or (
+                    {k: v for k, v in previous["deployment"]["arm"].items() if k not in ignore}
+                    != {k: v for k, v in row["deployment"]["arm"].items() if k not in ignore}
+                ):
+                    raise ValueError("Learning curve changed its deployed policy contract")
+            previous = row
+
+
 def plot(args):
     import matplotlib
 
@@ -395,7 +443,10 @@ def plot(args):
     if not cohorts:
         raise ValueError("Supply at least one measured checkpoint or deployable baseline")
     ref = cohorts[0]
-    if ref.get("v13_role") != "curve" or any(cohort != ref for cohort in cohorts):
+    if getattr(args, "common_dev_roster", None):
+        ref = read(args.common_dev_roster)
+        check_dev_curve_lineage(rows, baselines, ref)
+    elif ref.get("v13_role") != "curve" or any(cohort != ref for cohort in cohorts):
         raise ValueError(
             "All plotted checkpoints must share the same tasks, budgets and Reader seeds"
         )
@@ -551,6 +602,11 @@ if __name__ == "__main__":
     drawing.add_argument("--points", nargs="*", type=Path, default=[])
     drawing.add_argument(
         "--baselines", type=Path, help="Measured deployment report on the same natural DEV tasks"
+    )
+    drawing.add_argument(
+        "--common-dev-roster",
+        type=Path,
+        help="Match scheduled DEV windows and verify each acquisition and fit prefix",
     )
     drawing.add_argument("--output", type=Path, required=True)
     opts = p.parse_args()

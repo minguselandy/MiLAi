@@ -654,3 +654,58 @@ def test_r1_repeat_rebuilds_only_frozen_finalist_chains(tmp_path, monkeypatch):
     )
     spec = fin.json_file(scope / "selection.json")
     assert [len(spec["families"][m]) for m in ("PQ-A", "DQ", "B1")] == [3, 3, 1]
+
+
+def test_curve_windows_match_tasks_but_cannot_switch_lineage_or_candidate_protocol(
+    tmp_path, monkeypatch
+):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    from report_memory_control_v13_curves import check_dev_curve_lineage
+    from run_memory_control_v13_rounds import publish
+
+    canonical = dict(
+        role="dev", v13_role="curve", tasks=[{"task_id": 1}], arms=[], material_budget=2048, seed=11
+    )
+
+    def point(calls, peers, prior):
+        path = tmp_path / str(calls)
+        arm = dict(
+            name="DQ", policy="pretrained_checkpoint", checkpoint=str(path / "weights"), seed=11
+        )
+        roster = dict(
+            canonical,
+            arms=[dict(name=n) for n in peers],
+            v13_dispatch=dict(protocol="native_task_windows_balanced_order_v1", base_arms=peers),
+        )
+        publish(
+            path / "protocol.json", dict(population=roster, arm=arm, comparison={"reader": "same"})
+        )
+        return dict(
+            cohort=roster,
+            method="DQ",
+            fit_seed=11,
+            acquisition_seed=11,
+            usage=dict(exposure=calls),
+            qr_path=None,
+            acquisition_paths=prior,
+            fit_paths=prior,
+            deployment=dict(path=str(path), arm=arm),
+        )
+
+    first = point(6000, ["DQ", "TIE-U"], ["warm", "uniform"])
+    later = point(12000, ["DQ", "PQ-A"], ["warm", "uniform", "self"])
+    check_dev_curve_lineage([first, later], [], canonical)
+    with pytest.raises(ValueError, match="prefix"):
+        check_dev_curve_lineage(
+            [first, dict(later, acquisition_paths=["warm", "active", "self"])], [], canonical
+        )
+    with pytest.raises(ValueError, match="allocation"):
+        check_dev_curve_lineage([first, later], [], dict(canonical, seed=47))
+    # A planned candidate-transfer run can use the same tasks but belongs to a distinct series.
+    later["deployment"]["arm"]["deployment_scored_objects"] = 16
+    proto = dict(
+        population=later["cohort"], arm=later["deployment"]["arm"], comparison={"reader": "same"}
+    )
+    (Path(later["deployment"]["path"]) / "protocol.json").write_text(json.dumps(proto))
+    with pytest.raises(ValueError, match="Candidate-transfer"):
+        check_dev_curve_lineage([first, later], [], canonical)
