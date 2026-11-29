@@ -13,22 +13,126 @@ from run_memory_control_v13_rounds import OBJECTIVES, dispatch_development, json
 from settle_memory_control_v13_round import invoke
 
 
+def curve_point(root, method, feedback):
+    name = method if feedback == 6000 else f"r1-a11-f11-{method}-{feedback}"
+    point = json_file(root / "r1/curve-points" / (name + ".json"))
+    if (
+        point["method"] != method
+        or point["usage"]["exposure"] != feedback
+        or (point["acquisition_seed"], point["fit_seed"]) != (11, 11)
+    ):
+        raise ValueError("Curve point does not match the selected method, budget and seeds")
+    return point
+
+
+def checkpoint_rule(root, last):
+    selection = json_file(root / f"r1/selection-a11-{last}.json")
+    return dict(
+        methods=selection["methods"],
+        feedback_points=[n for n in (6000, 12000, 24000) if n <= last],
+        roster=str(root / "rosters/tune-2048.json"),
+        quality_window_points=1.0,
+        rule="Keep deployments within one native macro point of the highest lower-bound "
+        "quality on full pre-calibration TUNE. Minimize measured Reader input on complete "
+        "task coverage, then maximize quality, then prefer the earlier training budget. "
+        "Use that same budget for all selected methods before equal-opportunity calibration.",
+        additional_reader_calls=0,
+    )
+
+
+def rank_training_points(rows, margin):
+    cutoff = max(r["quality_lower_points"] for r in rows) - margin
+    eligible = [r for r in rows if r["quality_lower_points"] >= cutoff]
+    # Compare token counts only when every eligible deployment has complete metering.
+    complete = all(r["reader_input_tokens"] is not None for r in eligible)
+    return min(
+        eligible,
+        key=lambda r: (
+            r["reader_input_tokens"] if complete else 0,
+            -r["quality_lower_points"],
+            r["feedback"],
+            r["method"],
+        ),
+    )
+
+
+def choose_training_point(root, rule):
+    from evaluate_memory_control_v13_r1 import (
+        join_policy_tune,
+        outside_screening_roster,
+        policy_tune_block,
+    )
+    from report_memory_control_v13_deployment import packet_measurements
+
+    base = root / "r1"
+    tune = json_file(Path(rule["roster"]))
+    screen = json_file(root / "rosters/curve-2048.json")
+    extra = outside_screening_roster(tune, screen)
+    ids = {t["task_id"] for t in tune["tasks"]}
+    reader, rows = None, []
+    contracts = {}
+    for feedback in rule["feedback_points"]:
+        if feedback == 6000:
+            full = json_file(base / "tune605-results.json")["deployments"]
+        else:
+            suite = base / f"policy-a11-f11-{feedback}"
+            primary = json_file(suite / "results.json")["deployments"]
+            extension = json_file(suite / "tune-extension/results.json")
+        for method in rule["methods"]:
+            arm = curve_point(root, method, feedback)["deployment"]["arm"]
+            contract = {k: v for k, v in arm.items() if k != "checkpoint"}
+            if contracts.setdefault(method, contract) != contract:
+                raise ValueError("Training stages changed the pre-calibration deployment")
+            if feedback == 6000:
+                dep = full[method]
+                paths = [dep["path"]]
+                reader, packets = policy_tune_block(Path(paths[0]), tune, arm, reader)
+            else:
+                dep = extension["pooled_native"][method]
+                paths = [primary[method]["path"], extension["outside_deployments"][method]["path"]]
+                reader, before = policy_tune_block(Path(paths[0]), screen, arm, reader)
+                _, after = policy_tune_block(Path(paths[1]), extra, arm, reader)
+                packets = join_policy_tune(before, after, ids)
+            measured = packet_measurements(arm, tune, packets, None)
+            if measured["macro_range_points"] != dep["macro_range_points"]:
+                raise ValueError("Native task scores differ from the completed TUNE report")
+            tokens = measured["resources"].get("reader_input_tokens", {})
+            rows.append(
+                dict(
+                    method=method,
+                    feedback=feedback,
+                    paths=paths,
+                    quality_lower_points=measured["macro_range_points"][0],
+                    reader_input_tokens=tokens.get("total")
+                    if tokens.get("n") == len(ids)
+                    else None,
+                )
+            )
+    winner = rank_training_points(rows, rule["quality_window_points"])
+    return dict(
+        feedback=winner["feedback"],
+        leading_deployment=winner["method"],
+        methods=rule["methods"],
+        measurements=rows,
+        rule=rule,
+    )
+
+
 def final_selection(args, scope):
     root = args.root
-    policy = json_file(root / f"r1/policy-a11-f11-{args.point}/results.json")
-    methods = policy["selection"]["methods"]
-    prefix = root / "r1/curve-points"
+    if args.point == 6000:
+        policy = json_file(root / "r1/dev150-results.json")
+        methods = json_file(root / "r1/selection-a11-12000.json")["methods"]
+    else:
+        policy = json_file(root / f"r1/policy-a11-f11-{args.point}/results.json")
+        methods = policy["selection"]["methods"]
+    methods = getattr(args, "selected_methods", methods)
     arms = {}
     grids = {}
     for method in methods:
-        point = json_file(prefix / f"r1-a11-f11-{method}-{args.point}.json")
+        point = curve_point(root, method, args.point)
         arm = policy["deployments"][method]["arm"]
-        if (
-            point["method"] != method
-            or point["usage"]["exposure"] != args.point
-            or point["deployment"]["arm"] != arm
-            or point["fit_seed"] != 11
-        ):
+        if point["deployment"]["arm"] != arm:
             raise ValueError("Final calibration needs the bound, evaluated policy point")
         common = {k: arm[k] for k in ("environment", "observation_protocol")}
         _, entries = checkpoint_grid(common, Path(arm["checkpoint"]))
@@ -148,8 +252,9 @@ def repeat_selected(args, scope):
                 root / f"r1/selection-a11-{point}.json",
             )
         for method in learned:
+            prefix = "" if args.point == 6000 else "r1-"
             checkpoint = (
-                root / f"weights/round-models/r1-a11-f{seed}-{method}-{args.point}/checkpoint"
+                root / f"weights/round-models/{prefix}a11-f{seed}-{method}-{args.point}/checkpoint"
             )
             arm = selection["families"][method]["arms"][0]
             name = f"{method}-f{seed}-at-{args.point}"
@@ -283,7 +388,7 @@ def aligned(args, scope):
         }
     summaries = {}
     for method, arm in arms.items():
-        point = json_file(root / "r1/curve-points" / f"r1-a11-f11-{method}-{args.point}.json")
+        point = curve_point(root, method, args.point)
         last_round = Path(point["acquisition_paths"][-1])
         capture = root / "r1/aligned-evidence" / last_round.name
         aligned_readout(root, scope, method, 11, arm, last_round, args.data, capture_dir=capture)
@@ -315,10 +420,19 @@ def aligned(args, scope):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "action", choices=("select", "repeat", "transfer", "aligned", "aligned-point")
+        "action",
+        choices=(
+            "register-points",
+            "choose-point",
+            "select",
+            "repeat",
+            "transfer",
+            "aligned",
+            "aligned-point",
+        ),
     )
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--point", type=int, choices=(12000, 24000), required=True)
+    parser.add_argument("--point", choices=("6000", "12000", "24000", "auto"), required=True)
     parser.add_argument(
         "--data", type=Path, default=Path("/cra/milai-datasets/memory_control_v1_2")
     )
@@ -332,6 +446,28 @@ if __name__ == "__main__":
     args.root = args.root.resolve()
     if args.repeat_task_cap < 1:
         parser.error("Use a positive fit-repeat task allowance")
+    if args.action in {"register-points", "choose-point"}:
+        if args.point not in {"12000", "24000"}:
+            parser.error("Specify the last measured policy budget for stage selection")
+        selection_dir = args.root / "r1" / f"training-point-through-{args.point}"
+        rule = checkpoint_rule(args.root, int(args.point))
+        if args.action == "register-points":
+            publish(selection_dir / "rule.json", rule)
+        else:
+            if json_file(selection_dir / "rule.json") != rule:
+                raise ValueError("The registered development choice changed")
+            publish(selection_dir / "selection.json", choose_training_point(args.root, rule))
+        raise SystemExit(0)
+    if args.point == "auto":
+        if args.action == "aligned-point":
+            parser.error("Use an explicit policy interval for its training-target diagnostic")
+        choice = json_file(args.root / "r1/training-point-through-24000/selection.json")
+        args.point = choice["feedback"]
+        args.selected_methods = choice["methods"]
+    else:
+        args.point = int(args.point)
+    if args.action == "aligned-point" and args.point == 6000:
+        parser.error("The 6k fixed-pool diagnostics use the shared development capture")
     scope = (
         args.root
         / "r1"

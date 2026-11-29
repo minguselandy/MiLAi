@@ -564,6 +564,66 @@ def test_tune_common_support_preserves_task_and_reader_roster_fields():
     assert not same_tune_allocation(roster, dict(mixed, arms=[dict(name="other")]))
 
 
+def test_r1_training_point_uses_whole_cohort_input_and_handles_partial_metering(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    from finalize_memory_control_v13_r1 import rank_training_points
+
+    first = dict(method="A", feedback=6000, quality_lower_points=29.0, reader_input_tokens=900)
+    next_point = dict(first, feedback=12000, quality_lower_points=28.0, reader_input_tokens=800)
+    lower = dict(first, feedback=24000, quality_lower_points=27.99, reader_input_tokens=300)
+    assert rank_training_points([first, next_point, lower], 1.0) == next_point
+    assert rank_training_points([first, dict(next_point, reader_input_tokens=None)], 1.0) == first
+    assert rank_training_points([dict(first, feedback=24000), first], 1.0) == first
+
+
+@pytest.mark.parametrize("feedback", [6000, 12000, 24000])
+def test_r1_fit_repeat_uses_the_selected_common_training_budget(tmp_path, monkeypatch, feedback):
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    import finalize_memory_control_v13_r1 as fin
+
+    scope = tmp_path / f"r1/final-{feedback}"
+    methods = ("DQ", "PQ-A")
+    families = {
+        m: dict(dev_runs=[str(tmp_path / m)], arms=[dict(name=m, utility_lambda=0.1)])
+        for m in (*methods, "B1")
+    }
+    fin.publish(
+        scope / "frozen-candidates.json",
+        dict(final="DQ", same_backbone="PQ-A", practical="B1", families=families),
+    )
+    fin.publish(
+        tmp_path / "rosters/tune-2048.json", dict(tasks=[dict(dataset="qasper", native_group="p")])
+    )
+    monkeypatch.setattr(fin, "evidence_fit", lambda root, initial, seed: root / f"s1-{seed}")
+    monkeypatch.setattr(fin, "validate_dev_family", lambda *a, **kw: {})
+    stages, arms = [], {}
+
+    def fit(_, *args):
+        assert "--frozen-data" in args and "--refit-only" in args
+        stages.append((args[args.index("--fit-seed") + 1], args[args.index("--until") + 1]))
+
+    def deploy(folder, roster, selected, seed):
+        arms.update(selected)
+        return {name: folder / name for name in selected}
+
+    monkeypatch.setattr(fin, "invoke", fit)
+    monkeypatch.setattr(fin, "dispatch_development", deploy)
+    fin.repeat_selected(
+        SimpleNamespace(root=tmp_path, point=feedback, repeat_task_cap=605, data=tmp_path), scope
+    )
+    assert stages == [(seed, n) for seed in (29, 47) for n in (6000, 12000, 24000) if n <= feedback]
+    for arm in arms.values():
+        method = arm["name"].split("-f")[0]
+        prefix = "" if feedback == 6000 else "r1-"
+        assert (
+            Path(arm["checkpoint"]).parent.name == f"{prefix}a11-f{arm['seed']}-{method}-{feedback}"
+        )
+        assert arm["utility_lambda"] == 0.1
+    assert len(arms) == 4
+
+
 def test_r1_transfers_rotate_budgets_and_levels_without_rebuying_anchor(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

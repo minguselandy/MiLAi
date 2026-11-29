@@ -276,6 +276,8 @@ DEV150 上，PQ-A 相对 DQ 的质量差为 −2.41 点，95% 区间 [−8.27, +
 
 在 36 个已曝光开发组的 72 个状态上，分别用各自实际生成训练标签的 6k 策略测量继续读取后的结果。DQ 在 63 个应停状态中全部过读，9 个应读状态全部继续。PQ-A 在 59 个应停状态中过读 53 次，在 13 个应读状态中误停 1 次。有限动作对平均 regret 分别为 0.08988 和 0.06455。DQ 平均高估净收益 0.11974，其中质量差高估贡献 0.10144。PQ-A 相应为 0.02653 和 0.00327，其余 0.02326 来自成本低估。两臂冻结的后续策略不同，分母也随之变化。该结果用于解释完整方法的决策，单独损失的归因沿用 6k 同数据实验。[停止误差与逐臂费用](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-12000/aligned-stopping-results.json)
 
+相同候选的价值会随已读材料改变。在 36 组诊断中，两种方法各自的实测净收益都在相同的 5 题上改变正负号，覆盖三个来源。两个模型都未能在这 5 题中的任何一题同时判对两个状态。以 QASPER 论文 1906.10225 的第 48202 题为例，先读对象 4 后再读对象 0，PQ-A 的实测答案 F1 从 0 升至 0.333，扣除成本后的收益为 +0.243，它却选择停止。先读对象 5 时，同样再读对象 0，F1 从 0.545 降至 0，净收益为 −0.635，停止才是正确动作。DQ 在这两个状态均选择继续。此例说明平均读取减少可以同时伴随有价值读取被跳过，支持继续检验对已读内容的条件判断。[原生组逐例与实测分解](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-12000/observed-context-reversals.json)
+
 12k 两臂训练合计新增 12,000 次实际请求。此后的 DEV150、停止诊断与 TUNE 补充评价分别新增 450、162、910 次，全项目至该阶段共结算 35,525 次，未知费用为零。工程目标还需要共同单位的实际总成本和质量非劣证据。[阶段总账](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-12000/tune-extension/project-reader-costs.json)
 
 ## 24k 入选与采集
@@ -285,6 +287,10 @@ DEV150 上，PQ-A 相对 DQ 的质量差为 −2.41 点，95% 区间 [−8.27, +
 已在 24k 开发结果产生前登记完整 TUNE605 与停止诊断，队列等待本次训练和同期 DEV150 关闭。每个方法另购 455 个未覆盖的开发题，两者合计上限 910 次。诊断使用各自冻结的 12k continuation，两者上限另计 312 次。完整 TUNE 将分别报告相对 6k、相对前一 12k 阶段的原生组配对变化。已用真实 12k 观测重复构造相邻阶段作离线验证，重现既有 6k→12k 各项数值，相同观测的相邻差及区间均为零。[开发读出登记](/cra/milai-experiments/v13-qrag/r1/24k-development-decision.json) [离线核对](/cra/milai-experiments/v13-qrag/r1/verified-policy-tune-stage-comparison.json)
 
 ## 执行入口和当前结论
+
+24k 出分前已冻结共同训练预算的选择规则。对 6k、12k、24k 的入选方法回读相同 TUNE605 的原生任务，在宏质量下界距离最优不超过 1 个百分点的部署中，以实测 Reader 输入总数选训练点。若入围部署有任何一个缺完整输入计量，则按质量选择。平局先取质量较高者，再取较早训练点。两种方法随后在这一共同训练点上，各自获得相同的五个 λ 校准机会。这里的 1 点是开发筛选容差，正式非劣性仍由独立确认检验。在已关闭的 6k 与 12k 上回放，该规则取 PQ-A 的 6k 点。正式决定还需 24k。最终开发队列通过内核进程句柄等待 24k 全套读出，随后顺序执行选择、校准、诊断、预算与粒度迁移、冻结数据上的复验。复验最多新增 2,420 次 TUNE 部署请求，新增训练 Reader 请求为零。[预算选择登记](/cra/milai-experiments/v13-qrag/r1/training-point-through-24000/rule.json) [两阶段真实回放](/cra/milai-experiments/v13-qrag/r1/verified-precalibration-stage-selection.json) [最终开发队列状态](/cra/milai-experiments/v13-qrag/r1/final-development-status.json)
+
+独立确认已接到冻结三种子评价的下游。注册器按最终入选方法去重，用完整原生组和已测开发方差在 25%、50%、100% 容量格点上规划功效，并保存真实请求上限。登记完成后才轮换派发、做两项 Holm 主检验与项目费用汇总。11 月 30 日 01:41 时，训练已新增 1,275 次 DQ 反馈，独立确认仍为零次请求。[确认登记状态](/cra/milai-experiments/v13-qrag/r1/final-registration-status.json) [独立确认执行状态](/cra/milai-experiments/v13-qrag/r1/registered-confirmation-status.json)
 
 以下路径相对本 R1 的 MiLAi-Lab 工作树。实验解释器为既有 verification-env-v1/bin/python。资源 owner 交接后，第一阶段入口按已登记的相同路径恢复，执行固定池、同数据拟合、QR 6k、同期 DEV150 与开发诊断。Reader 成本使用现有账本，训练、派发及评价的原始产物留在持久实验目录。两个结果目标的拟合不会增加训练 Reader 调用。
 
@@ -329,6 +335,6 @@ CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=4 "$PY" tools/report_memory_control_v13_
   --policy-selection "$R/r1/selection-a11-12000.json"
 ```
 
-在 12k 或 24k 真实开发读出选定最终训练点后，`tools/finalize_memory_control_v13_r1.py` 接入同一套注册、拟合与评价器。其 `select` 对已选方法的五个相同 λ 机会轮换 CALIBRATION，冻结读出后做完整 TUNE605。`repeat` 从现有 29/47 的 S1 权重重放所选方法的冻结数据链，沿用 seed 11 选定的 λ，并输出原有独立确认程序读取的 selection 文件。`transfer` 在 512、1,024 两档预算内分别轮换最终模型和实际基线，在 2,048 预算内轮换严格 R2、严格 R3、最低可用与最高可用粒度。原 2,048 学习策略的质量比较使用已付完整 TUNE 投影。该设计共计最多 1,200 次新增评价，直接对照报告各来源相同对象首步级别不同且终端 wire 相同的数量。`aligned-point` 在已曝光的 36 个开发组上，按各自训练标签实际使用的 continuation 重建有限动作对。12k 两个方法的这项开发评价合计最多 312 次新请求，已有终端回复仅在原生协议和完整 wire 相容时复用。[12k 对齐诊断登记](/cra/milai-experiments/v13-qrag/r1/12k-aligned-decision.json)
+在 6k、12k、24k 的真实开发读出中选定共同训练点后，`tools/finalize_memory_control_v13_r1.py` 接入同一套注册、拟合与评价器。其 `select` 对已选方法的五个相同 λ 机会轮换 CALIBRATION，冻结读出后做完整 TUNE605。`repeat` 从现有 29/47 的 S1 权重重放所选方法的冻结数据链，沿用 seed 11 选定的 λ，并输出原有独立确认程序读取的 selection 文件。`transfer` 在 512、1,024 两档预算内分别轮换最终模型和实际基线，在 2,048 预算内轮换严格 R2、严格 R3、最低可用与最高可用粒度。原 2,048 学习策略的质量比较使用已付完整 TUNE 投影。该设计共计最多 1,200 次新增评价，直接对照报告各来源相同对象首步级别不同且终端 wire 相同的数量。`aligned-point` 在已曝光的 36 个开发组上，按各自训练标签实际使用的 continuation 重建有限动作对。12k 两个方法的这项开发评价合计最多 312 次新请求，已有终端回复仅在原生协议和完整 wire 相容时复用。[12k 对齐诊断登记](/cra/milai-experiments/v13-qrag/r1/12k-aligned-decision.json)
 
 24k 复用上述训练入口，将终点和 selection 文件同步改为 `24000` 与 `selection-a11-24000.json`。12k 完整 TUNE605 补充读出的入口为 `tools/evaluate_memory_control_v13_r1.py --root "$R" --extend-policy-point 12000`，用相同校准前部署复核 24k 时可将终点改为 24000。
