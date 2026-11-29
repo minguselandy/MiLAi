@@ -262,6 +262,16 @@ export CUDA_VISIBLE_DEVICES="${MILAI_CTRL_GPU:?use assigned controller GPU}"
   --refit-method TIE-U --refit-method NET-U
 ```
 
+两条自身策略的 12k 阶段使用如下实际入口。每条路线在独立的 acquisition 目录中保存冻结 continuation 身份、完整 pack 和物理费用。两个新权重都关闭后，再轮换 DQ、PQ-A 与 B1 的 DEV150 窗口。
+
+```bash
+"$PY" tools/schedule_memory_control_v13_initial.py --root "$R" --window policy --wait-owner \
+  --ref-result "$REF/reference-result.json" -- "$PY" tools/run_memory_control_v13_rounds.py \
+  --root "$R" --weights "$R/weights/round-models" --s1 "$R/staging/gte/s1/checkpoint" \
+  --curve "$R/rosters/curve-2048.json" --until 12000 --acquisition-seed 11 --fit-seed 11 \
+  --policy-selection "$R/r1/selection-a11-12000.json"
+```
+
 在 12k 或 24k 真实开发读出选定最终训练点后，`tools/finalize_memory_control_v13_r1.py` 接入同一套注册、拟合与评价器。其 `select` 对已选方法的五个相同 λ 机会轮换 CALIBRATION，冻结读出后做完整 TUNE605。`repeat` 从现有 29/47 的 S1 权重重放所选方法的冻结数据链，沿用 seed 11 选定的 λ，并输出原有独立确认程序读取的 selection 文件。`transfer` 在 512、1,024 两档预算内分别轮换最终模型和实际基线，在 2,048 预算内轮换严格 R2、严格 R3、最低可用与最高可用粒度。原 2,048 学习策略的质量比较使用已付完整 TUNE 投影。该设计共计最多 1,200 次新增评价，直接对照报告各来源相同对象首步级别不同且终端 wire 相同的数量。`aligned-point` 在已曝光的 36 个开发组上，按各自训练标签实际使用的 continuation 重建有限动作对。12k 两个方法的这项开发评价合计最多 312 次新请求，已有终端回复仅在原生协议和完整 wire 相容时复用。[12k 对齐诊断登记](/cra/milai-experiments/v13-qrag/r1/12k-aligned-decision.json)
 
 截至 2026-11-29 09:55，DQ 的 12k 权重已发布，PQ-A 已获得 234 次本轮新增曝光。两臂同期任务读出、24k 决策和独立确认等待相应产物关闭。[PQ-A 采集进度](/cra/milai-experiments/v13-qrag/r1/collection/a11-PQ-A-12000/progress.json)

@@ -295,7 +295,10 @@ def aligned(args, scope):
             capture=str(capture),
             training_target=result["fit_target"],
             measured_continuation=result["measured_continuation"],
+            continuation_utility_lambda=json_file(last_round / "round.json")["utility_lambda"],
             utility_lambda=result["utility_lambda"],
+            value_scope="Quality and cost measured using the frozen target continuation. "
+            "The reported net advantage uses the evaluated deployment penalty.",
             observed_states=len(rows),
             overreads=sum(r["native_net_gap"] < 0 and r["prefers_read"] for r in rows),
             false_stops=sum(r["native_net_gap"] > 0 and not r["prefers_read"] for r in rows),
