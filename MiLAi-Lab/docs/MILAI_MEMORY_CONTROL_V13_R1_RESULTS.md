@@ -250,6 +250,10 @@ DQ 每题实际评分读对象数从 29.3 增至 64.9，控制器前向从 264.9
 
 PQ-A 两次实际采集调用分别记录 11,571.6 和 913.8 秒墙钟。第一次为中断调用，其最后计量之后的尾部资源时长未知。两次合计记录约 3.47 GPU 驻留小时。PQ-A 的真实 TRAIN 包中有 3,627 个质量与成本共同可测的动作对，1,591 个 READ/HANDOFF 比较中有 1,390 个读取净负，其中 1,264 个质量平局。两臂的 12k 采集终点对应全项目 34,003 次已结算新请求，未知费用为零。[PQ-A 采集关闭收据](/cra/milai-experiments/v13-qrag/r1/collection/a11-PQ-A-12000/progress.json) [12k 采集终点账本](/cra/milai-experiments/v13-qrag/r1/policy-12000-collection-project-costs.json)
 
+20:33，PQ-A 12k 完成 150 次更新和 4,788 个根曝光，训练循环 977.13 秒，发布后重载评分一致。采集与拟合都保留 PQ-A 6k 冻结 continuation 的身份。[PQ-A 12k 模型](/cra/milai-experiments/v13-qrag/weights/round-models/r1-a11-f11-PQ-A-12000/checkpoint) [训练收据](/cra/milai-experiments/v13-qrag/fits/r1-a11-f11-PQ-A-12000/run.json)
+
+在 12k DEV150 出分前，登记两个方法的完整开发集扩展。DEV150 的 54 个完整原生组复用本轮实际测量，另购 455 题、168 个完整组，各方法新增最多 455 次请求。汇总保留两个窗口的时间和费用归属。在已有的 6k TUNE605 上实际拆分 150 与 455 再重组，精确复现 PQ-A 对 DQ 的质量差、来源分层和原生组区间。[扩展登记](/cra/milai-experiments/v13-qrag/r1/12k-tune-extension-decision.json)
+
 ## 执行入口和当前结论
 
 以下路径相对本 R1 的 MiLAi-Lab 工作树。实验解释器为既有 verification-env-v1/bin/python。资源 owner 交接后，第一阶段入口按已登记的相同路径恢复，执行固定池、同数据拟合、QR 6k、同期 DEV150 与开发诊断。Reader 成本使用现有账本，训练、派发及评价的原始产物留在持久实验目录。两个结果目标的拟合不会增加训练 Reader 调用。
@@ -297,4 +301,4 @@ CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=4 "$PY" tools/report_memory_control_v13_
 
 在 12k 或 24k 真实开发读出选定最终训练点后，`tools/finalize_memory_control_v13_r1.py` 接入同一套注册、拟合与评价器。其 `select` 对已选方法的五个相同 λ 机会轮换 CALIBRATION，冻结读出后做完整 TUNE605。`repeat` 从现有 29/47 的 S1 权重重放所选方法的冻结数据链，沿用 seed 11 选定的 λ，并输出原有独立确认程序读取的 selection 文件。`transfer` 在 512、1,024 两档预算内分别轮换最终模型和实际基线，在 2,048 预算内轮换严格 R2、严格 R3、最低可用与最高可用粒度。原 2,048 学习策略的质量比较使用已付完整 TUNE 投影。该设计共计最多 1,200 次新增评价，直接对照报告各来源相同对象首步级别不同且终端 wire 相同的数量。`aligned-point` 在已曝光的 36 个开发组上，按各自训练标签实际使用的 continuation 重建有限动作对。12k 两个方法的这项开发评价合计最多 312 次新请求，已有终端回复仅在原生协议和完整 wire 相容时复用。[12k 对齐诊断登记](/cra/milai-experiments/v13-qrag/r1/12k-aligned-decision.json)
 
-截至 2026-11-29 20:17，两条 12k 采集路线均已关闭，DQ 权重已发布，PQ-A 正在拟合。同期任务读出、独立确认与 24k 的决策等待真实结果。
+截至 2026-11-29 20:33，两份 12k 权重已发布并重载，DQ、PQ-A 与 B1 同期 DEV150 已启动。独立确认与 24k 的决策等待真实结果。
