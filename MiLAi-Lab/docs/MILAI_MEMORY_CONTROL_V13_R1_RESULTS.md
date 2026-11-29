@@ -296,6 +296,10 @@ MuSiQue 原生评分要求同一题对的可答与不可答上下文都判断正
 
 11 月 30 日 03:15 核对了 DQ 采集中首次跨过 6,000 次新增请求的完整包前缀（编号 000000 至 001593）。这 1,594 个 TRAIN 根状态来自 1,379 个原生组，共有 6,003 次反馈曝光与 6,003 个不同的实际账本槽，未知费用为零。MuSiQue、QASPER、Persona 分别占 3,776、1,662、565 次。全部请求合计输入 6,342,978、输出 378,490 个 Reader tokens。5,189 个终端动作均有实测质量和成本。1,588 个可比较 READ/HANDOFF 动作对中，199 对读取净收益为正，1,389 对停止收益更高，其中 1,274 对为观测质量持平且读取更贵。这是冻结 DQ 12k 续跑策略生成的训练数据。24k 权重的自然任务质量须在拟合后测量。[训练包与动作标签](/cra/milai-experiments/v13-qrag/r1/collection/a11-DQ-24000/packs) [原始费用收据](/cra/milai-experiments/v13-qrag/r1/collection/a11-DQ-24000/receipts)
 
+11 月 30 日 05:11，DQ 从 12k 到 24k 的采集关闭。3,199 个训练根来自 2,547 个不同原生组，共计 12,000 次新增曝光和 12,000 次实际请求。MuSiQue、QASPER、Persona 的请求数依次为 7,528、3,330、1,142。37 次已付格式失败计入费用，另有 338 条零新增请求收据，未知费用与未归包曝光均为零。新增 Reader 输入 12,693,165、输出 761,583 tokens。追溯同一 DQ 路线的共同 warm、6k 固定池和两轮自身策略采集，累计得到 24,000 次反馈曝光、24,000 次物理请求。此时全项目已结算 47,525 次请求，对应 47,525 个不同的 provider 响应 ID。[DQ 完整采集收据](/cra/milai-experiments/v13-qrag/r1/collection/a11-DQ-24000/progress.json) [逐阶段计量](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-24000/acquisition-costs/DQ.json) [采集关闭时的项目总账](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-24000/acquisition-costs/project-at-DQ-close.json)
+
+该轮 DQ 采集墙钟 14,031.12 秒，控制器驻留 3.9000 GPU 小时，实测前向 1,507.82 GPU 秒。12,000 条新增请求全部记录客户端时长，合计 8,739.58 秒，Reader lease 等待另计 136.05 秒。7,218 个预定义动作对的质量和成本均可测。在 3,189 个读取与停止的比较中，394 个读取净收益为正，2,795 个停止收益更高，后者中有 2,565 个是质量平局且读取更贵。训练器随后从 DQ 12k 权重加载这批新包，按原直接监督目标、seed 11、批量 32 拟合三遍。[动作对的完整观测支持](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-24000/acquisition-costs/DQ-action-support.json) [拟合收据](/cra/milai-experiments/v13-qrag/fits/r1-a11-f11-DQ-24000/run.json)
+
 已在 24k 开发结果产生前登记完整 TUNE605 与停止诊断，队列等待本次训练和同期 DEV150 关闭。每个方法另购 455 个未覆盖的开发题，两者合计上限 910 次。诊断使用各自冻结的 12k continuation，两者上限另计 312 次。完整 TUNE 将分别报告相对 6k、相对前一 12k 阶段的原生组配对变化。已用真实 12k 观测重复构造相邻阶段作离线验证，重现既有 6k→12k 各项数值，相同观测的相邻差及区间均为零。[开发读出登记](/cra/milai-experiments/v13-qrag/r1/24k-development-decision.json) [离线核对](/cra/milai-experiments/v13-qrag/r1/verified-policy-tune-stage-comparison.json)
 
 ## 执行入口和当前结论
