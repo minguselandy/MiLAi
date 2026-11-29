@@ -52,6 +52,58 @@ def test_curve_billing_separates_shared_imported_and_unpriced_feedback(tmp_path,
     assert feedback.report([tmp_path])["newly_billed_usage"]["billed_reader_calls"] is None
 
 
+def test_selection_yield_keeps_unknown_cost_out_of_costlier_ties(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    from report_memory_control_v13_feedback import per_round
+
+    (tmp_path / "round.json").write_text(
+        json.dumps(dict(round=2, sampler="structured", continuation_policy_id="pi"))
+    )
+    packs = tmp_path / "packs"
+    packs.mkdir()
+    for i, mode in enumerate(("positive_priority", "reserved_uniform", None)):
+        read = dict(
+            first_action_id="read",
+            reader_quality=0.5,
+            quality_observed=True,
+            future_cost_observed=i != 1,
+            future_cost=None if i == 1 else 2,
+            immediate_cost=1,
+        )
+        stop = dict(
+            read,
+            first_action_id="handoff",
+            reader_quality=0.0 if i == 2 else 0.5,
+            immediate_cost=0,
+            future_cost_observed=True,
+            future_cost=1,
+        )
+        pack = dict(
+            root_state_id=i,
+            native_group_id=str(i),
+            source="qasper",
+            split_role="train",
+            continuation_mode="full_episode",
+            continuation_policy_id="pi",
+            equivalent_levels=[],
+            comparisons=[["read", "handoff"]],
+            outcomes=[read, stop],
+            online=dict(actions=[dict(id="read", kind="READ"), dict(id="handoff", kind="HANDOFF")]),
+        )
+        if mode:
+            pack.update(selection_kind=mode, realized_new_exposure=3, realized_new_requests=2)
+        with gzip.open(packs / f"{i}.json.gz", "wt") as stream:
+            json.dump(pack, stream)
+    row, _ = per_round(tmp_path)
+    cells = row["selection_outcome_support_by_source"]["qasper"]
+    assert cells["positive_priority"]["quality_tied_costlier_reads"] == 1
+    assert cells["reserved_uniform"]["quality_observed_read_handoff"] == 1
+    assert cells["reserved_uniform"]["jointly_observed_read_handoff"] == 0
+    assert cells["unrecorded"]["nonzero_deltas"] == 1
+    assert "realized_new_exposure" not in cells["unrecorded"]
+    assert row["source_coverage"]["qasper"]["observed_predefined_comparisons"] == 3
+
+
 def test_curve_gpu_hours_preserve_interrupted_windows_as_lower_bounds(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
     curves = importlib.import_module("report_memory_control_v13_curves")

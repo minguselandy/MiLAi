@@ -92,6 +92,7 @@ def per_round(directory):
                     resources[name]["new_request_total"] += value
     headroom = defaultdict(list)
     populations = defaultdict(Counter)
+    selection_outcomes = defaultdict(lambda: defaultdict(Counter))
     groups = defaultdict(set)
     ids = set()
     for path in sorted((directory / "packs").glob("*.json.gz")):
@@ -122,10 +123,39 @@ def per_round(directory):
             pop["nonconstant_quality_packs"] += int(max(ys.values()) > min(ys.values()))
         if "handoff" in ys and len(ys) > 1:
             headroom[source].append(max(ys.values()) - ys["handoff"])
-        for a, b in pack["comparisons"]:
-            if a in ys and b in ys:
-                pop["observed_predefined_comparisons"] += 1
-                pop["nonzero_deltas"] += ys[a] != ys[b]
+        mode = selection_outcomes[source][pack.get("selection_kind") or "unrecorded"]
+        mode["complete_packs"] += 1
+        for field in ("realized_new_exposure", "realized_new_requests"):
+            if type(value := pack.get(field)) is int:
+                mode[field] += value
+                mode[field + "_observed_packs"] += 1
+        observed = [(a, b) for a, b in pack["comparisons"] if a in ys and b in ys]
+        nonzero = sum(ys[a] != ys[b] for a, b in observed)
+        if observed:
+            for counts in (pop, mode):
+                counts["observed_predefined_comparisons"] += len(observed)
+                counts["nonzero_deltas"] += nonzero
+        costs = {
+            o["first_action_id"]: o["immediate_cost"] + o["future_cost"]
+            for o in pack["outcomes"]
+            if o.get("future_cost_observed")
+            and o.get("future_cost") is not None
+            and o.get("immediate_cost") is not None
+        }
+        reads = {
+            a["id"] for a in (pack.get("online") or {}).get("actions", ()) if a["kind"] == "READ"
+        }
+        for a, b in observed:
+            if "handoff" not in (a, b):
+                continue
+            other = b if a == "handoff" else a
+            if other in reads:
+                mode["quality_observed_read_handoff"] += 1
+                if other in costs and "handoff" in costs:
+                    mode["jointly_observed_read_handoff"] += 1
+                    mode["quality_tied_costlier_reads"] += (
+                        ys[other] == ys["handoff"] and costs[other] > costs["handoff"]
+                    )
     for source, pop in populations.items():
         pop["native_groups"] = len(groups[source])
     selected = {}
@@ -158,6 +188,11 @@ def per_round(directory):
         continuation_policy=contract["continuation_policy_id"],
         sampler=contract["sampler"],
         selection_exposure_by_source=selected,
+        selection_outcome_support_by_source=selection_outcomes,
+        selection_outcome_scope=(
+            "Exposure and request sums cover packs with recorded values. "
+            "Counts of observed packs give coverage."
+        ),
         by_receipt_kind=by_kind,
         receipt_status=statuses,
         resources=resources,
