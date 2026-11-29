@@ -175,30 +175,94 @@ def repeat_selected(args, scope):
 
 
 def transfers(args, scope):
+    from milai_lab.datasets.memory_control_report import write_json
+    from milai_lab.scorers.memory_control_episode_metrics import (
+        cold_level_coverage,
+        input_result,
+        paired_budget_response_metrics,
+        paired_level_response_metrics,
+        select_dev_records,
+    )
+    from report_memory_control_v13_deployment import paired_dev_contrast, summarize_run
+
     selection = json_file(scope / "frozen-candidates.json")
-    for key in ("final", "practical"):
-        method = selection[key]
-        info = selection["families"][method]
-        arm = info["arms"][0]
-        arm_path = scope / "arms" / (method + ".json")
-        publish(arm_path, arm)
-        invoke(
-            "run_memory_control_v13_evaluation.py",
-            "transfer",
-            "--rosters",
-            args.root / "rosters",
-            "--data",
-            args.data,
-            "--arm",
-            arm_path,
-            "--output",
-            scope / "transfer" / method,
-            "--device",
-            "cuda",
-            "--reference-run",
-            info["selection_basis"]["run"],
-            "--common-object-levels" if key == "final" else "--budgets-only",
+    final, practical = selection["final"], selection["practical"]
+    methods = (final, practical)
+    curve = json_file(args.root / "rosters/curve-2048.json")
+    out = scope / "transfer"
+    anchors, arms = {}, {}
+    for method in methods:
+        family = selection["families"][method]
+        path = Path(family["selection_basis"]["run"])
+        anchors[method] = select_dev_records(*input_result(path), curve)
+        arms[method] = anchors[method][0]["arm"]
+        if arms[method] != family["arms"][0]:
+            raise ValueError("Transfer anchor differs from frozen full-TUNE deployment")
+    levels = ("R2", "R3_only", "lowest_available", "highest_available")
+    publish(
+        out / "design.json",
+        dict(
+            source_actors=arms,
+            reference_budget=2048,
+            held_budgets=[1024, 512],
+            fixed_levels=levels,
+            reference="Reuse seed-11/fixed full TUNE packets projected to natural DEV150",
+            additional_reader_cap=len(curve["tasks"]) * (len(levels) + 2 * len(methods)),
+            additional_training_calls=0,
+        ),
+    )
+    budget_results = {}
+    for budget in (1024, 512):
+        roster = json_file(args.root / f"rosters/curve-{budget}.json")
+        paths = dispatch_development(
+            out / f"budget-{budget}", roster, {arm["name"]: arm for arm in arms.values()}, 11
         )
+        measured, changes = {}, {}
+        for method in methods:
+            path = paths[arms[method]["name"]]
+            proto, records = select_dev_records(*input_result(path), roster)
+            original, reference = anchors[method]
+            changes[method] = paired_budget_response_metrics(
+                original, proto, reference, records, repeats=5000, seed=20261125
+            )
+            measured[method] = summarize_run(path)
+        budget_results[str(budget)] = dict(
+            deployments=measured,
+            changes_from_2048=changes,
+            final_minus_practical=paired_dev_contrast(measured[final], measured[practical], 5000),
+        )
+    policies = {level: dict(arms[final], name=level, precision=level) for level in levels}
+    paths = dispatch_development(out / "legal-levels", curve, policies, 11)
+    original, reference = anchors[final]
+    readouts, packets, deployments = {}, {}, {}
+    for level, path in paths.items():
+        proto, current = select_dev_records(*input_result(path), curve)
+        if proto["arm"] != policies[level]:
+            raise ValueError("Level readout changed the deployed model or legal menu")
+        # Normalize the reporting name after checking the exact bound arm.
+        canonical = dict(proto, arm=dict(proto["arm"], name=original["arm"]["name"]))
+        readouts[level] = paired_level_response_metrics(
+            original, canonical, reference, current, repeats=5000, seed=20261125
+        )
+        packets[level] = current
+        deployments[level] = summarize_run(path)
+    direct = {}
+    for low, high in (("R2", "R3_only"), ("lowest_available", "highest_available")):
+        coverage = cold_level_coverage(curve, packets[low], high, packets[high])
+        direct[high + "_minus_" + low] = dict(
+            measured_pair=paired_dev_contrast(deployments[high], deployments[low], 5000),
+            legal_first_step_and_path_counts=coverage["tasks_by_source"],
+        )
+    write_json(
+        out / "results.json",
+        dict(
+            budgets=budget_results,
+            levels_against_learned=readouts,
+            level_deployments=deployments,
+            paired_fixed_levels=direct,
+            reference_time_scope="2048 learned/fixed anchor uses its original TUNE window",
+        ),
+    )
 
 
 def aligned(args, scope):
