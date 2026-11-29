@@ -150,7 +150,7 @@ PQ-A 完整包内的定价阶段累计模拟 1,447 个候选包、5,555 条终�
 
 DQ 在本队列的宏质量最高。相对冻结 GTE 为 +7.89 点，原生组 95% 区间 [+2.52, +13.82]，Reader 输入约为其 2.01 倍。该比较同时包含拟合与部署停止规则的差异。相对 B1 为 +3.18 点，原生组配对 95% 区间 [−1.75, +8.01]，每题 Reader 输入多 35.22%。DQ 的 Mu、QASPER 原生质量高于 B1，Persona 从 26 降至 22。NET-U 相对 DQ 为 −0.30 点，区间 [−2.85, +2.16]，输入节省仅 0.35%。NET-U 相对 TIE-U 为 +1.87 点，区间 [−1.00, +5.62]。NET-U 与 DQ 有 120/150 题生成了逐字段相同的 Reader 请求，其中 7 题的单题训练质量仍变化。已有同请求共享回复敏感性口径给出的 NET-U−DQ 质量差是 +1.24 点，区间 [−0.22, +3.00]。两个新目标的自然任务优势仍未分辨。[与 DQ 的直接配对读出](/cra/milai-experiments/v13-qrag/r1/dev150-shortlist-contrasts.json)
 
-PQ-A 相对 PQ-U 的输入 tokens 节省 15.46%，区间 [12.6%, 18.3%]，质量差 −1.11 点，区间 [−4.14, +1.59]。它在停止诊断和读取成本上的改善伴随 MuSiQue 质量下降。同 seed 的共同池单次采集支持这个条件性比较。采样效率的跨采集种子稳定性尚待专门重复。六种学习方法在本次读出均未同时达到对 B1 的质量、实际成本双重工程目标。观测成本包括 Reader 流量、控制器时间与端到端时延，完整共同货币成本仍缺测。
+PQ-A 相对 PQ-U 的输入 tokens 节省 15.46%，区间 [12.6%, 18.3%]，质量差 −1.11 点，区间 [−4.14, +1.59]。它在停止诊断和读取成本上的改善伴随 MuSiQue 质量下降。同 seed 的共同池单次采集支持这个条件性比较。采样效率的跨采集种子稳定性尚待专门重复。当前读出覆盖 Reader 流量、控制器时间与端到端时延。检索、预处理、Reader 和控制器的共同总成本仍缺测，六种学习方法相对 B1 的联合工程目标尚未证实。
 
 自然失败实例包括 Persona 555 的 6 题，DQ 的组内准确率为 1/6，B1 为 3/6。MuSiQue 原生组 `4hop1__608132_508773_85832_745702` 的 PQ-A 得分为 0，B1 为 1。另有方向相反的组，完整来源分母和最大观测退化可从主表 JSON 回查。这些案例用于开发解释。
 
@@ -237,6 +237,19 @@ DQ 每题实际评分读对象数从 29.3 增至 64.9，控制器前向从 264.9
 
 09:49，DQ 12k 完成 150 次更新和 4,788 次根曝光，训练循环实测 964.92 秒。保存后重载评分一致，完整权重为 1,225,567,111 字节。随后 PQ-A 接入同一串行窗口，采样与完整续跑均绑定其自己的 PQ-A 6k actor。两个 12k 结果回答完整训练流程效果，6k 的共同池实验保留作采样机制比较。[DQ 12k 训练收据](/cra/milai-experiments/v13-qrag/fits/r1-a11-f11-DQ-12000/run.json) [PQ-A 12k 采集合同](/cra/milai-experiments/v13-qrag/r1/collection/a11-PQ-A-12000/round.json)
 
+20:01 恢复时，原 12k owner、矩阵和采集进程均已退出，阶段与采集锁空闲，PQ-A 已结算 5,999 次，待发包和在途标记均为空。从原始窗口游标和收据接续后，20:17 完成第 6,000 次新增反馈。收尾保持原采样器与完整包规则，共有 432 个超出剩余额度的窗口跳过，最后的 QASPER 包是零优先级回退，恰有一个独立终端请求。两个臂均达到累计 12,000 的反馈曝光。
+
+| 各自 6k→12k 新增采集 | DQ | PQ-A |
+| --- | ---: | ---: |
+| 实际新请求 / 未知费用 / 未归包曝光 | 6,000 / 0 / 0 | 6,000 / 0 / 0 |
+| 完整根 / 原生组 | 1,596 / 1,388 | 1,596 / 1,374 |
+| Reader 输入 / 输出 tokens | 6,702,679 / 380,307 | 6,506,395 / 384,237 |
+| 已付格式失败 | 24 | 29 |
+| 正优先级 / 预留随机 / 零分回退曝光 | 0 / 6,000 / 0 | 3,110 / 1,502 / 1,388 |
+| 已记录控制器前向秒数 | 778.67 | 2,813.0 |
+
+PQ-A 两次实际采集调用分别记录 11,571.6 和 913.8 秒墙钟。第一次为中断调用，其最后计量之后的尾部资源时长未知。两次合计记录约 3.47 GPU 驻留小时。PQ-A 的真实 TRAIN 包中有 3,627 个质量与成本共同可测的动作对，1,591 个 READ/HANDOFF 比较中有 1,390 个读取净负，其中 1,264 个质量平局。两臂的 12k 采集终点对应全项目 34,003 次已结算新请求，未知费用为零。[PQ-A 采集关闭收据](/cra/milai-experiments/v13-qrag/r1/collection/a11-PQ-A-12000/progress.json) [12k 采集终点账本](/cra/milai-experiments/v13-qrag/r1/policy-12000-collection-project-costs.json)
+
 ## 执行入口和当前结论
 
 以下路径相对本 R1 的 MiLAi-Lab 工作树。实验解释器为既有 verification-env-v1/bin/python。资源 owner 交接后，第一阶段入口按已登记的相同路径恢复，执行固定池、同数据拟合、QR 6k、同期 DEV150 与开发诊断。Reader 成本使用现有账本，训练、派发及评价的原始产物留在持久实验目录。两个结果目标的拟合不会增加训练 Reader 调用。
@@ -262,6 +275,16 @@ export CUDA_VISIBLE_DEVICES="${MILAI_CTRL_GPU:?use assigned controller GPU}"
   --refit-method TIE-U --refit-method NET-U
 ```
 
+S1 与终局质量头的同状态 CPU 读出可从已付捕获重建。此命令仅重新计算 S1 前向和已保存分数的统计量。
+
+```bash
+CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=4 "$PY" tools/report_memory_control_v13_r1_errors.py \
+  --capture "$R/evidence-diagnostic" --initializer "$R/staging/gte/s1/checkpoint" \
+  --score DQ-2k "$R/r1/warm-direct-error-split.json" --score DQ-6k "$R/r1/dev72-DQ-6000.json" \
+  --score PQ-A-6k "$R/r1/dev72-PQ-A-6000.json" --score NET-U-6k "$R/r1/dev72-NET-U-6000.json" \
+  --out "$R/r1/s1-quality-gap-alignment.json"
+```
+
 两条自身策略的 12k 阶段使用如下实际入口。每条路线在独立的 acquisition 目录中保存冻结 continuation 身份、完整 pack 和物理费用。两个新权重都关闭后，再轮换 DQ、PQ-A 与 B1 的 DEV150 窗口。
 
 ```bash
@@ -274,4 +297,4 @@ export CUDA_VISIBLE_DEVICES="${MILAI_CTRL_GPU:?use assigned controller GPU}"
 
 在 12k 或 24k 真实开发读出选定最终训练点后，`tools/finalize_memory_control_v13_r1.py` 接入同一套注册、拟合与评价器。其 `select` 对已选方法的五个相同 λ 机会轮换 CALIBRATION，冻结读出后做完整 TUNE605。`repeat` 从现有 29/47 的 S1 权重重放所选方法的冻结数据链，沿用 seed 11 选定的 λ，并输出原有独立确认程序读取的 selection 文件。`transfer` 在 512、1,024 两档预算内分别轮换最终模型和实际基线，在 2,048 预算内轮换严格 R2、严格 R3、最低可用与最高可用粒度。原 2,048 学习策略的质量比较使用已付完整 TUNE 投影。该设计共计最多 1,200 次新增评价，直接对照报告各来源相同对象首步级别不同且终端 wire 相同的数量。`aligned-point` 在已曝光的 36 个开发组上，按各自训练标签实际使用的 continuation 重建有限动作对。12k 两个方法的这项开发评价合计最多 312 次新请求，已有终端回复仅在原生协议和完整 wire 相容时复用。[12k 对齐诊断登记](/cra/milai-experiments/v13-qrag/r1/12k-aligned-decision.json)
 
-截至 2026-11-29 09:55，DQ 的 12k 权重已发布，PQ-A 已获得 234 次本轮新增曝光。两臂同期任务读出、24k 决策和独立确认等待相应产物关闭。[PQ-A 采集进度](/cra/milai-experiments/v13-qrag/r1/collection/a11-PQ-A-12000/progress.json)
+截至 2026-11-29 20:17，两条 12k 采集路线均已关闭，DQ 权重已发布，PQ-A 正在拟合。同期任务读出、独立确认与 24k 的决策等待真实结果。
