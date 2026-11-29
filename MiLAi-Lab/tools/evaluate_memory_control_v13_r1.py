@@ -540,6 +540,10 @@ def extend_policy_tune(args):
                 for i, a in enumerate(methods)
                 for b in methods[:i]
             },
+            source_weighting_of_reader_input_savings=(
+                "Paired savings compare the equally weighted source means. "
+                "Pooled Reader input totals retain the actual task counts."
+            ),
             scope="Disjoint measured DEV groups. Times belong to the original windows.",
         ),
     )
