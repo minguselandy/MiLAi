@@ -282,6 +282,10 @@ DEV150 上，PQ-A 相对 DQ 的质量差为 −2.41 点，95% 区间 [−8.27, +
 
 ## 24k 入选与采集
 
+计划第 9.2 节的条件探索选择独立拟合分歧。原 2k PQ 采样器在 72 个已曝光状态中标记 6 个，命中原部署 55 个错误中的 5 个，仅覆盖实测有限动作 regret 的 3.17%。在相同权重的四种三头组合中，两种仍命中 5 个错误，另两种命中 0 个。把探测预算固定为 6 个状态、在截止分数并列时均分机会，四种三头组合的期望 regret 覆盖为 3.17% 至 7.04%。在同一组 72 个状态中等概率抽取 6 个，期望覆盖为 8.33%。这些统计覆盖已曝光状态上的单个候选动作对，每对按单位价格计。[共享头与相同预算对照](/cra/milai-experiments/v13-qrag/r1/independent-warm-disagreement/shared-head-controls.json)
+
+独立拟合比较已登记在 24k 开发读出之后的串行窗口。使用已完成的 S1 种子 11、29、47，各自以相同 2k warm 反馈拟合原 paired 目标，复用已发布的 seed 11，另两份拟合也沿用最终复验的正常权重路径。每个独立模型先平均自己的四个头，再对三个模型应用原结构化分歧分数。主读出固定 seed 11 原部署的错误集合与探测预算，按来源和完整原生组报告配对区间，同时计量拟合时间、模型加载、三次前向开销。该实验新增训练与评价 Reader 请求均为零。独立拟合的覆盖结果待实际模型读出。[诊断登记](/cra/milai-experiments/v13-qrag/r1/independent-warm-disagreement/design.json) [运行状态](/cra/milai-experiments/v13-qrag/r1/independent-warm-disagreement/status.json)
+
 11 月 30 日 01:16，依据完整 TUNE605 和上述停止诊断，将 DQ 和 PQ-A 同时登记到 24k。两者在相同部署预算下均减少了读取，质量区间仍包含有实际意义的收益与损失。此次继续检验更长训练的质量与成本变化，保留 DQ 作均匀采集的直接监督对照。每种方法用自己的 12k 权重采集，各自最多新增 12,000 次训练反馈。三臂同期 DEV150 上限另计 450 次。跨采集种子的采样效率尚无重复证据。[训练登记](/cra/milai-experiments/v13-qrag/r1/selection-a11-24000.json) [DQ 实时收据](/cra/milai-experiments/v13-qrag/r1/collection/a11-DQ-24000/progress.json)
 
 已在 24k 开发结果产生前登记完整 TUNE605 与停止诊断，队列等待本次训练和同期 DEV150 关闭。每个方法另购 455 个未覆盖的开发题，两者合计上限 910 次。诊断使用各自冻结的 12k continuation，两者上限另计 312 次。完整 TUNE 将分别报告相对 6k、相对前一 12k 阶段的原生组配对变化。已用真实 12k 观测重复构造相邻阶段作离线验证，重现既有 6k→12k 各项数值，相同观测的相邻差及区间均为零。[开发读出登记](/cra/milai-experiments/v13-qrag/r1/24k-development-decision.json) [离线核对](/cra/milai-experiments/v13-qrag/r1/verified-policy-tune-stage-comparison.json)

@@ -389,6 +389,24 @@ def test_finite_observed_utility_includes_future_and_known_immediate_cost(monkey
     assert tool.native_deltas(labels, "read", 0.05, 100.0) == {}
 
 
+def test_fixed_probe_budget_splits_score_ties_without_using_observed_regret(monkeypatch):
+    import numpy as np
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    from probe_memory_control_v13_independent_warm import coverage
+
+    scores = np.asarray([2.0, 1.0, 1.0, 0.0])
+    regrets = np.asarray([0.0, 4.0, 2.0, 7.0])
+    result = coverage(scores, regrets, 2)
+    assert result["anchor_errors_flagged"] == 2
+    assert result["expected_errors_at_equal_slots"] == 1
+    assert result["expected_regret_fraction_at_equal_slots"] == pytest.approx(3 / 13)
+    indices = [3, 2, 1, 0]
+    assert coverage(scores[indices], regrets[indices], 2) == result
+    assert coverage(np.zeros(4), regrets, 2)["expected_regret_fraction_at_equal_slots"] == 0.5
+    assert coverage(scores, np.zeros(4), 0)["expected_regret_fraction_at_equal_slots"] is None
+
+
 def test_sampling_signal_counts_regret_mass_and_common_direction_errors(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
     tool = importlib.import_module("diagnose_memory_control_v13_evidence")

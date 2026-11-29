@@ -72,7 +72,7 @@ def freeze(root, seed):
     return selection, paths
 
 
-def evidence_fit(root, initial, seed):
+def evidence_fit(root, initial, seed, *, reuse_only=False):
     parent = json_file(initial.parent / "run.json")
     base = parent["contract"]
     if (
@@ -123,6 +123,8 @@ def evidence_fit(root, initial, seed):
 
     if reusable():
         return out / "checkpoint"
+    if reuse_only:
+        raise ValueError(f"No matching completed seed-{seed} evidence initializer at {out}")
     flags = []
     for key, flag in (
         ("frozen_native_root_order", "--evidence-order-map"),
