@@ -305,6 +305,35 @@ def test_actual_cost_weights_the_registered_workload(native_fixture):
     assert stats["equal_source_weighted_savings_sensitivity"] == pytest.approx(1 / 6)
 
 
+def test_registered_reader_input_averages_fits_and_preserves_missing_metering(native_fixture):
+    tool, _, _, _ = native_fixture
+
+    def deployment(total, calls=2):
+        return dict(
+            registered_tasks=3,
+            actual_reader_calls=calls,
+            reader_charge_lower_bound_only=False,
+            resources={"reader_input_tokens": {"n": calls, "total": total}},
+        )
+
+    policy = [deployment(20), deployment(30), deployment(40)]
+    baseline = [deployment(40)]
+    result = tool.workload_reader_input(policy, baseline, 3)
+    assert result["policy_input_tokens_by_fit"] == [20, 30, 40]
+    assert result["savings"] == pytest.approx(0.25)
+    assert tool.workload_reader_input([deployment(None, calls=0)], baseline, 3)["savings"] == 1
+    assert (
+        tool.workload_reader_input(policy, [dict(baseline[0], actual_reader_calls=3)], 3)["savings"]
+        is None
+    )
+    assert (
+        tool.workload_reader_input(
+            policy, [dict(baseline[0], reader_charge_lower_bound_only=True)], 3
+        )["savings"]
+        is None
+    )
+
+
 def test_restart_preserves_scored_and_does_not_reissue_unknown_dispatch(tmp_path):
     from milai_lab.runners.memory_control_episode import _prepare_episode_batch
 

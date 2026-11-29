@@ -640,6 +640,34 @@ def measured_savings(pop, policy_costs, baseline_costs, repeats, seed):
     }
 
 
+def workload_reader_input(policy, baseline, tasks):
+    """Describe total Reader inputs for the actual roster, averaging repeated deployments."""
+    result = {"registered_tasks": tasks, "savings": None}
+    for name, family in (("policy", policy), ("baseline", baseline)):
+        totals = []
+        for run in family:
+            token = run.get("resources", {}).get("reader_input_tokens", {})
+            calls = run.get("actual_reader_calls")
+            if (
+                run.get("registered_tasks") != tasks
+                or run.get("reader_charge_lower_bound_only") is not False
+                or type(calls) is not int
+                or token.get("n", 0) != calls
+            ):
+                totals.append(None)
+            else:
+                totals.append(0 if calls == 0 else token.get("total"))
+        result[name + "_input_tokens_by_fit"] = totals
+        result[name + "_input_tokens_mean_across_fits"] = (
+            fmean(totals) if totals and None not in totals else None
+        )
+    policy_total = result["policy_input_tokens_mean_across_fits"]
+    ref_total = result["baseline_input_tokens_mean_across_fits"]
+    if policy_total is not None and ref_total is not None and ref_total > 0:
+        result["savings"] = 1 - policy_total / ref_total
+    return result
+
+
 def readout(args):
     reg, pop = [read(args.registration / p) for p in ("registration.json", "population.json")]
     schedule_status = None
@@ -703,6 +731,14 @@ def readout(args):
             )
             if k in m
         }
+        metrics[key]["source_weighting_of_reader_input_savings"] = (
+            "Ratio of equally weighted source mean inputs per task"
+        )
+        metrics[key]["registered_workload_reader_input"] = workload_reader_input(
+            [resources[a["name"]] for a in reg["families"][reg["final"]]["arms"]],
+            [resources[a["name"]] for a in reg["families"][reg["peers"][key]]["arms"]],
+            len(pop["tasks"]),
+        )
         metrics[key]["missing_quality_bounds_points"] = [
             bounds[0][0] - bounds[1][1],
             bounds[0][1] - bounds[1][0],
