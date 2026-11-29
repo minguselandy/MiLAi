@@ -562,3 +562,74 @@ def test_tune_common_support_preserves_task_and_reader_roster_fields():
     assert not same_tune_allocation(roster, dict(mixed, seed=47))
     assert not same_tune_allocation(roster, dict(mixed, role="confirm"))
     assert not same_tune_allocation(roster, dict(mixed, arms=[dict(name="other")]))
+
+
+def test_r1_transfers_rotate_budgets_and_levels_without_rebuying_anchor(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    import finalize_memory_control_v13_r1 as fin
+    import report_memory_control_v13_deployment as report
+    from milai_lab.scorers import memory_control_episode_metrics as metrics
+
+    scope = tmp_path / "r1/final-12000"
+    cohorts = {}
+    for b in (2048, 1024, 512):
+        cohorts[b] = dict(role="dev", v13_role="curve", material_budget=b, tasks=[{"task_id": 1}])
+        fin.publish(tmp_path / f"rosters/curve-{b}.json", cohorts[b])
+    arms = {
+        "PQ-A": dict(name="active-at-0.2", policy="pretrained_checkpoint", utility_lambda=0.2),
+        "B1": dict(name="rule-4", policy="B1", reads=4),
+    }
+    protocols = {tmp_path / m: dict(population=cohorts[2048], arm=arm) for m, arm in arms.items()}
+    families = {
+        m: dict(arms=[a], selection_basis={"run": str(tmp_path / m)}) for m, a in arms.items()
+    }
+    fin.publish(
+        scope / "frozen-candidates.json", dict(final="PQ-A", practical="B1", families=families)
+    )
+    calls = []
+
+    def dispatch(suite, roster, policies, seed):
+        paths = {name: suite / name for name in policies}
+        calls.append((roster["material_budget"], set(policies)))
+        for name, arm in policies.items():
+            protocols[paths[name]] = dict(population=roster, arm=arm)
+        return paths
+
+    def budget_metric(base, held, a, b, **kwargs):
+        assert base["population"]["material_budget"] == 2048 and held["population"][
+            "material_budget"
+        ] in (512, 1024)
+        assert base["arm"] == held["arm"]
+        return {"budget": held["population"]["material_budget"]}
+
+    def level_metric(base, held, a, b, **kwargs):
+        assert base["arm"] == arms["PQ-A"] and held["arm"] == dict(
+            base["arm"], precision=held["arm"]["precision"]
+        )
+        return {"precision": held["arm"]["precision"]}
+
+    monkeypatch.setattr(fin, "dispatch_development", dispatch)
+    monkeypatch.setattr(metrics, "input_result", lambda path: (protocols[path], {}))
+    monkeypatch.setattr(
+        metrics,
+        "select_dev_records",
+        lambda proto, packets, roster: (dict(proto, population=roster), packets),
+    )
+    monkeypatch.setattr(metrics, "paired_budget_response_metrics", budget_metric)
+    monkeypatch.setattr(metrics, "paired_level_response_metrics", level_metric)
+    monkeypatch.setattr(metrics, "cold_level_coverage", lambda *args: {"tasks_by_source": {}})
+    monkeypatch.setattr(report, "summarize_run", lambda path: {"path": str(path)})
+    monkeypatch.setattr(report, "paired_dev_contrast", lambda *_: {})
+    fin.transfers(SimpleNamespace(root=tmp_path), scope)
+    assert calls == [
+        (1024, {"rule-4", "active-at-0.2"}),
+        (512, {"rule-4", "active-at-0.2"}),
+        (2048, {"R2", "R3_only", "lowest_available", "highest_available"}),
+    ]
+    assert fin.json_file(scope / "transfer/design.json")["additional_reader_cap"] == 8
+    assert set(fin.json_file(scope / "transfer/results.json")["paired_fixed_levels"]) == {
+        "R3_only_minus_R2",
+        "highest_available_minus_lowest_available",
+    }
