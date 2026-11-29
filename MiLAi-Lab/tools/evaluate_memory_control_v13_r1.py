@@ -15,6 +15,7 @@ from milai_lab.scorers.memory_control_episode_metrics import (
     _primary_group_quality,
     input_result,
     paired_comparison,
+    select_dev_records,
 )
 from report_memory_control_v13_curves import export_cost_table, point
 from report_memory_control_v13_deployment import paired_dev_contrast, summarize_run
@@ -328,14 +329,14 @@ def group_examples(runs, names):
     return examples
 
 
-def tune_group_sensitivity(root, methods):
-    """Inspect candidate choices on whole TUNE groups outside the original DEV150 screen."""
-    full = json_file(root / "rosters/tune-2048.json")
-    dev = json_file(root / "rosters/curve-2048.json")
+def outside_screening_roster(full, dev):
+    """Project full TUNE onto the intact native groups absent from DEV150."""
+    metadata = {t["task_id"]: t for t in full["tasks"]}
+    select_dev_records({"population": full}, metadata, dev)
     exposed = {(t["dataset"], t["native_group"]) for t in dev["tasks"]}
     tasks = [t for t in full["tasks"] if (t["dataset"], t["native_group"]) not in exposed]
     ids = {str(t["task_id"]) for t in tasks}
-    outside = dict(
+    return dict(
         full,
         tasks=tasks,
         target_tasks=len(tasks),
@@ -344,6 +345,13 @@ def tune_group_sensitivity(root, methods):
             k: v for k, v in full.get("predeclared_unevaluable_tasks", {}).items() if k in ids
         },
     )
+
+
+def tune_group_sensitivity(root, methods):
+    """Inspect candidate choices on whole TUNE groups outside the original DEV150 screen."""
+    full = json_file(root / "rosters/tune-2048.json")
+    dev = json_file(root / "rosters/curve-2048.json")
+    outside = outside_screening_roster(full, dev)
     candidates = {m: Path(d["path"]) for m, d in methods.items()}
     baseline_name = json_file(root / "baselines/rule-selection.json")["selected"]
     ref = root / "baselines/tune" / baseline_name
@@ -363,9 +371,7 @@ def tune_group_sensitivity(root, methods):
         for i, (m, path) in enumerate(candidates.items()):
             other = {baseline_name: ref}
             if label == "outside_dev150":
-                other.update(
-                    {n: candidates[n] for n in list(candidates)[:i]}
-                )
+                other.update({n: candidates[n] for n in list(candidates)[:i]})
             for n, baseline in other.items():
                 raw = paired_comparison(
                     [path], baseline, dev_roster=roster, repeats=5000, seed=20261125
@@ -382,6 +388,125 @@ def tune_group_sensitivity(root, methods):
         new_reader_requests=0,
         scope="Development only. Historical B1 and selected TUNE runs use different time windows.",
     )
+
+
+def extend_policy_tune(args):
+    """Buy only the missing native TUNE groups for already evaluated policy checkpoints."""
+    from milai_lab.scorers.memory_control_episode_metrics import _paired_metrics
+    from report_memory_control_v13_deployment import packet_measurements
+    from run_memory_control_v13_rounds import dispatch_development
+
+    root = args.root
+    suite = root / "r1" / f"policy-a{args.seed}-f{args.seed}-{args.extend_policy_point}"
+    reviewed = json_file(suite / "results.json")
+    methods = args.tune_methods or reviewed["selection"]["methods"]
+    if not set(methods) <= reviewed["deployments"].keys():
+        raise ValueError("TUNE extension requires previously evaluated deployments")
+    full, screen = (
+        json_file(root / "rosters" / f"{cohort}-2048.json") for cohort in ("tune", "curve")
+    )
+    outside = outside_screening_roster(full, screen)
+    arms, first, reader = {}, {}, None
+    for method in methods:
+        dep = reviewed["deployments"][method]
+        path = Path(dep["path"])
+        if json_file(path / "run.json")["status"] != "COMPLETED":
+            raise ValueError("Need closed DEV150 readouts to extend task coverage")
+        protocol, packs = select_dev_records(*input_result(path), screen)
+        arm = dep["arm"]
+        if arm != protocol["arm"] or (reader is not None and reader != protocol["comparison"]):
+            raise ValueError("DEV150 policy or Reader mismatch")
+        arms[arm["name"]] = arm
+        first[method] = packs
+        reader = protocol["comparison"]
+    folder = suite / "tune-extension"
+    publish(
+        folder / "design.json",
+        dict(
+            methods=methods,
+            previous_feedback=args.extend_policy_point,
+            credited_screen_tasks=len(screen["tasks"]),
+            additional_tune_tasks=len(outside["tasks"]),
+            additional_evaluation_cap=len(methods) * len(outside["tasks"]),
+            additional_training_feedback=0,
+            original_paths={m: reviewed["deployments"][m]["path"] for m in methods},
+            purpose="Compare selected policies on all intact TUNE groups before a scale decision. "
+            "The original DEV150 contributes one observation per task.",
+        ),
+    )
+    paths = dispatch_development(folder, outside, arms, args.seed, device=args.device)
+    pooled, joined, remaining = {}, {}, {}
+    full_ids = {t["task_id"] for t in full["tasks"]}
+    for method in methods:
+        arm = reviewed["deployments"][method]["arm"]
+        path = paths[arm["name"]]
+        proto, packets = select_dev_records(*input_result(path), outside)
+        if (
+            proto["arm"] != arm
+            or proto["comparison"] != reader
+            or packets.keys() & first[method].keys()
+        ):
+            raise ValueError("Additional TUNE measurements changed policy/Reader or overlap DEV150")
+        joined[method] = {**first[method], **packets}
+        if joined[method].keys() != full_ids:
+            raise ValueError(
+                "Missing complete task dispositions in the combined development result"
+            )
+        remaining[method] = summarize_run(path)
+        vals = packet_measurements(arm, full, joined[method], None)
+        pooled[method] = dict(
+            native=vals["native"],
+            macro_range_points=vals["macro_range_points"],
+            action_counts=vals["action_counts"],
+            reader_input=vals["resources"].get("reader_input_tokens"),
+            reader_output=vals["resources"].get("reader_output_tokens"),
+        )
+    keys = (
+        "quality_delta_points",
+        "quality_interval_95",
+        "reader_input_token_savings",
+        "token_savings_interval_95",
+        "source_strata",
+        "independent_groups",
+        "scored_request_equality_by_source",
+        "shared_request_sensitivity",
+    )
+
+    def contrast(a, b, aa, ba):
+        v = _paired_metrics(
+            full, (a,), (b,), (aa.get("seed"),), (ba.get("seed"),), repeats=5000, seed=20261125
+        )
+        return {k: v[k] for k in keys}
+
+    comparisons, prior = {}, {}
+    six = json_file(root / "r1/tune605-results.json")["deployments"]
+    for i, m in enumerate(methods):
+        arm = reviewed["deployments"][m]["arm"]
+        for n in methods[:i]:
+            comparisons[m + "_minus_" + n] = contrast(
+                joined[m], joined[n], arm, reviewed["deployments"][n]["arm"]
+            )
+        if m in six:
+            proto, observed = select_dev_records(*input_result(Path(six[m]["path"])), full)
+            if proto["comparison"] != reader:
+                raise ValueError("Reader changed between stages")
+            prior[m] = contrast(joined[m], observed, arm, proto["arm"])
+    write_json(
+        folder / "results.json",
+        dict(
+            pooled_native=pooled,
+            comparisons=comparisons,
+            quality_and_tokens_since_6k=prior,
+            outside_deployments=remaining,
+            paired_outside={
+                a + "_minus_" + b: paired_dev_contrast(remaining[a], remaining[b], 5000)
+                for i, a in enumerate(methods)
+                for b in methods[:i]
+            },
+            scope="Disjoint measured DEV groups. Times belong to the original windows.",
+        ),
+    )
+    write_json(folder / "project-reader-costs.json", aggregate(root))
 
 
 def readout(args):
@@ -507,6 +632,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=11)
+    parser.add_argument(
+        "--extend-policy-point",
+        type=int,
+        choices=(12000, 24000),
+        help="Extend a closed selected-policy DEV150 with the other TUNE groups",
+    )
     parser.add_argument("--window", type=int, default=16)
     parser.add_argument("--device", default="cuda")
     parser.add_argument(
@@ -519,6 +650,23 @@ if __name__ == "__main__":
     parser.add_argument("--limit-windows", type=int)
     args = parser.parse_args()
     args.root = args.root.resolve()
+    if args.extend_policy_point:
+        if (
+            args.scored_objects != 8
+            or args.limit_windows is not None
+            or (
+                args.tune_methods
+                and (
+                    len(set(args.tune_methods)) != len(args.tune_methods)
+                    or len(args.tune_methods) < 2
+                )
+            )
+        ):
+            parser.error(
+                "Use distinct selected original-protocol deployments for a complete TUNE extension"
+            )
+        extend_policy_tune(args)
+        raise SystemExit(0)
     output = args.root / "r1"
     if args.scored_objects != 8:
         output = output / f"candidate-transfer-{args.scored_objects}"
