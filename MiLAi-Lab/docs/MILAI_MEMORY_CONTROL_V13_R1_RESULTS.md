@@ -310,7 +310,7 @@ MuSiQue 原生评分要求同一题对的可答与不可答上下文都判断正
 
 24k 出分前已冻结共同训练预算的选择规则。对 6k、12k、24k 的入选方法回读相同 TUNE605 的原生任务，在宏质量下界距离最优不超过 1 个百分点的部署中，以实测 Reader 输入总数选训练点。若入围部署有任何一个缺完整输入计量，则按质量选择。平局先取质量较高者，再取较早训练点。两种方法随后在这一共同训练点上，各自获得相同的五个 λ 校准机会。这里的 1 点是开发筛选容差，正式非劣性仍由独立确认检验。在已关闭的 6k 与 12k 上回放，该规则取 PQ-A 的 6k 点。正式决定还需 24k。最终开发队列通过内核进程句柄等待 24k 全套读出，随后顺序执行选择、校准、诊断、预算与粒度迁移、冻结数据上的复验。复验最多新增 2,420 次 TUNE 部署请求，新增训练 Reader 请求为零。[预算选择登记](/cra/milai-experiments/v13-qrag/r1/training-point-through-24000/rule.json) [两阶段真实回放](/cra/milai-experiments/v13-qrag/r1/verified-precalibration-stage-selection.json) [最终开发队列状态](/cra/milai-experiments/v13-qrag/r1/final-development-status.json)
 
-独立确认已接到冻结三种子评价的下游。注册器按最终入选方法去重，用完整原生组和已测开发方差在 25%、50%、100% 容量格点上规划功效，并保存真实请求上限。登记完成后才轮换派发、做两项 Holm 主检验与项目费用汇总。11 月 30 日 01:41 时，训练已新增 1,275 次 DQ 反馈，独立确认仍为零次请求。[确认登记状态](/cra/milai-experiments/v13-qrag/r1/final-registration-status.json) [独立确认执行状态](/cra/milai-experiments/v13-qrag/r1/registered-confirmation-status.json)
+独立确认已接到冻结三种子评价的下游。注册器按最终入选方法去重，用完整原生组和已测开发方差在 25%、50%、100% 容量格点上规划功效，并保存真实请求上限。登记完成后才轮换派发、做两项 Holm 主检验与项目费用汇总。Reader 输入同时报告三来源等权的配对变化和按注册题量汇总的工作量变化。后者先统计每个部署的完整输入总量，再在同一方法的拟合种子间取均值。11 月 30 日 01:41 时，训练已新增 1,275 次 DQ 反馈，独立确认仍为零次请求。[确认登记状态](/cra/milai-experiments/v13-qrag/r1/final-registration-status.json) [独立确认执行状态](/cra/milai-experiments/v13-qrag/r1/registered-confirmation-status.json)
 
 以下路径相对本 R1 的 MiLAi-Lab 工作树。实验解释器为既有 verification-env-v1/bin/python。资源 owner 交接后，第一阶段入口按已登记的相同路径恢复，执行固定池、同数据拟合、QR 6k、同期 DEV150 与开发诊断。Reader 成本使用现有账本，训练、派发及评价的原始产物留在持久实验目录。两个结果目标的拟合不会增加训练 Reader 调用。
 
@@ -358,3 +358,11 @@ CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=4 "$PY" tools/report_memory_control_v13_
 在 6k、12k、24k 的真实开发读出中选定共同训练点后，`tools/finalize_memory_control_v13_r1.py` 接入同一套注册、拟合与评价器。其 `select` 对已选方法的五个相同 λ 机会轮换 CALIBRATION，冻结读出后做完整 TUNE605。`repeat` 从现有 29/47 的 S1 权重重放所选方法的冻结数据链，沿用 seed 11 选定的 λ，并输出原有独立确认程序读取的 selection 文件。`transfer` 在 512、1,024 两档预算内分别轮换最终模型和实际基线，在 2,048 预算内轮换严格 R2、严格 R3、最低可用与最高可用粒度。原 2,048 学习策略的质量比较使用已付完整 TUNE 投影。该设计共计最多 1,200 次新增评价，直接对照报告各来源相同对象首步级别不同且终端 wire 相同的数量。`aligned-point` 在已曝光的 36 个开发组上，按各自训练标签实际使用的 continuation 重建有限动作对。12k 两个方法的这项开发评价合计最多 312 次新请求，已有终端回复仅在原生协议和完整 wire 相容时复用。[12k 对齐诊断登记](/cra/milai-experiments/v13-qrag/r1/12k-aligned-decision.json)
 
 24k 复用上述训练入口，将终点和 selection 文件同步改为 `24000` 与 `selection-a11-24000.json`。12k 完整 TUNE605 补充读出的入口为 `tools/evaluate_memory_control_v13_r1.py --root "$R" --extend-policy-point 12000`，用相同校准前部署复核 24k 时可将终点改为 24000。
+
+用带 Matplotlib 的解释器可从已关闭的逐臂结果重建完整 TUNE 曲线，同时导出两种输入节省率。
+
+```bash
+/usr/bin/python3 tools/report_memory_control_v13_curves.py paired-tune \
+  --root "$R" --through 12000 --policy PQ-A --baseline DQ \
+  --output "$R/r1/policy-a11-f11-12000/learning-curves"
+```
