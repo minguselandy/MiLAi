@@ -460,6 +460,8 @@ CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=4 "$PY" tools/report_memory_control_v13_
 
 在 6k、12k、24k 的真实开发读出中选定共同训练点后，`tools/finalize_memory_control_v13_r1.py` 接入同一套注册、拟合与评价器。其 `select` 对已选方法的五个相同 λ 机会轮换 CALIBRATION，冻结读出后做完整 TUNE605。`repeat` 从现有 29/47 的 S1 权重重放所选方法的冻结数据链，沿用 seed 11 选定的 λ，并输出原有独立确认程序读取的 selection 文件。`transfer` 在 512、1,024 两档预算内分别轮换最终模型和实际基线，在 2,048 预算内轮换严格 R2、严格 R3、最低可用与最高可用粒度。原 2,048 学习策略的质量比较使用已付完整 TUNE 投影。该设计共计最多 1,200 次新增评价，直接对照报告各来源相同对象首步级别不同且终端 wire 相同的数量。`aligned-point` 在已曝光的 36 个开发组上，按各自训练标签实际使用的 continuation 重建有限动作对。12k 两个方法的这项开发评价合计最多 312 次新请求，已有终端回复仅在原生协议和完整 wire 相容时复用。[12k 对齐诊断登记](/cra/milai-experiments/v13-qrag/r1/12k-aligned-decision.json)
 
+粒度读出同时从每一步公开菜单还原各对象的合法级别，并核对真实 READ 与训练控制器记录的评分对象数。已付 24k DQ 的 150 个任务都有计量，各步相加应评分 4,305 个对象，与实测计数逐题一致。历史冻结 GTE 的 R2 配置共选 198 次 R2。允许无 R3 对象回退的最高可用级别配置选了 104 次 R3 和 94 次 R2，记录中的选择均符合各自规则。本次检查新增 Reader 请求为零。最终模型的预算与粒度收益由正式迁移窗口另行读出。[既有轨迹与对象计数核对](/cra/milai-experiments/v13-qrag/runtime-validation/r1-level-trace-audit.json)
+
 24k 复用上述训练入口，将终点和 selection 文件同步改为 `24000` 与 `selection-a11-24000.json`。12k 完整 TUNE605 补充读出的入口为 `tools/evaluate_memory_control_v13_r1.py --root "$R" --extend-policy-point 12000`，用相同校准前部署复核 24k 时可将终点改为 24000。
 
 用带 Matplotlib 的解释器可从已关闭的逐臂结果重建完整 TUNE 曲线，同时导出两种输入节省率。

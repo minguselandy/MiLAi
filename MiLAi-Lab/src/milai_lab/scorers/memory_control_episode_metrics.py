@@ -792,6 +792,25 @@ def paired_budget_response_metrics(
     return {**metrics, "reference_budget": base_budget, "held_budget": held_budget}
 
 
+def _read_levels_by_object(actions):
+    levels = defaultdict(set)
+    for action in actions:
+        if action["kind"] == "READ":
+            args = action["parameters"]
+            levels[args["index"]].add(bool(args.get("expand_context")))
+    return levels
+
+
+def _allowed_read_levels(levels, level):
+    if level in {"R2", "R3_only"}:
+        target = level == "R3_only"
+        return {i: {target} for i, legal in levels.items() if target in legal}
+    if level in {"lowest_available", "highest_available"}:
+        pick = min if level == "lowest_available" else max
+        return {i: {pick(legal)} for i, legal in levels.items()}
+    return levels
+
+
 def cold_level_coverage(population, reference, level, fixed=None):
     """Audit the fixed-level mask on the observed first menu after the common SEARCH."""
     if level not in {"R2", "R3_only", "lowest_available", "highest_available"}:
@@ -816,13 +835,9 @@ def cold_level_coverage(population, reference, level, fixed=None):
                 and peer[0].get("before") == first.get("before")
             )
         if matched and menu:
-            reads = [a["parameters"] for a in menu if a["kind"] == "READ"]
-            full = {p["index"] for p in reads}
-            allowed = {
-                p["index"] for p in reads if bool(p.get("expand_context")) == (level == "R3_only")
-            }
-            if level in {"lowest_available", "highest_available"}:
-                allowed = full
+            levels = _read_levels_by_object(menu)
+            full = set(levels)
+            allowed = set(_allowed_read_levels(levels, level))
             if fixed is not None:
                 left = next((a for a in menu if a["id"] == first["selected"]), {})
                 right = next((a for a in menu if a["id"] == peer[0]["selected"]), {})
@@ -842,12 +857,7 @@ def cold_level_coverage(population, reference, level, fixed=None):
                 paths.append(("fixed", peer))
             for label, steps in paths:
                 for step in steps:
-                    levels = defaultdict(set)
-                    for act in step.get("actions", []):
-                        if act["kind"] == "READ":
-                            levels[act["parameters"]["index"]].add(
-                                bool(act["parameters"].get("expand_context"))
-                            )
+                    levels = _read_levels_by_object(step.get("actions", []))
                     counts[source][label + "_menu_object_opportunities"] += len(levels)
                     counts[source][label + "_menu_objects_with_both_levels"] += sum(
                         len(x) == 2 for x in levels.values()
@@ -905,6 +915,71 @@ def cold_level_coverage(population, reference, level, fixed=None):
     )
 
 
+def level_trace_audit(population, packets, level, *, check_scored_objects):
+    """Check chosen reads against each observed menu and reconcile the trained actor's meter."""
+    if level not in {"learned", "R2", "R3_only", "lowest_available", "highest_available"}:
+        raise ValueError("Unknown read precision in trace audit")
+    by_source = defaultdict(Counter)
+    mismatches = []
+    for task in population["tasks"]:
+        tid, source = task["task_id"], task["dataset"]
+        counts = by_source[source]
+        if str(tid) in population.get("predeclared_unevaluable_tasks", {}):
+            counts["predeclared_unavailable"] += 1
+            continue
+        packet = packets.get(tid, {})
+        trace = (packet.get("control") or {}).get("trace") or []
+        if not trace:
+            counts["tasks_without_trace"] += 1
+            continue
+        counts["tasks_with_trace"] += 1
+        expected = 0
+        complete = True
+        for step in trace:
+            actions = step.get("actions") or []
+            choice = next((a for a in actions if a["id"] == step.get("selected")), None)
+            if choice is None:
+                counts["unobserved_choices"] += 1
+                complete = False
+                continue
+            levels = _read_levels_by_object(actions)
+            allowed = _allowed_read_levels(levels, level)
+            if step.get("selection_mode") == "policy":
+                counts["public_read_object_opportunities"] += len(levels)
+                counts["allowed_read_object_opportunities"] += len(allowed)
+                expected += len(allowed)
+            elif step.get("selection_mode") != "only_available_action":
+                complete = False
+            if choice["kind"] == "READ":
+                index = choice["parameters"]["index"]
+                expanded = bool(choice["parameters"].get("expand_context"))
+                counts["selected_r3" if expanded else "selected_r2"] += 1
+                counts["selected_object_had_both_levels"] += len(levels[index]) == 2
+                if expanded not in allowed.get(index, ()):
+                    counts["selected_level_violations"] += 1
+                    if len(mismatches) < 12:
+                        mismatches.append(
+                            dict(task_id=tid, step=step.get("step"), action=choice["id"])
+                        )
+        if check_scored_objects:
+            observed = (packet.get("costs") or {}).get("scored_read_objects")
+            if complete and type(observed) is int:
+                counts["metered_tasks"] += 1
+                counts["recorded_scored_objects"] += observed
+                counts["expected_scored_objects_on_metered_tasks"] += expected
+                counts["tasks_with_object_meter_mismatch"] += observed != expected
+            else:
+                counts["tasks_without_comparable_meter"] += 1
+    totals = sum(by_source.values(), Counter())
+    if check_scored_objects and totals["metered_tasks"]:
+        totals.setdefault("tasks_with_object_meter_mismatch", 0)
+    return dict(
+        level=level, scored_object_check=check_scored_objects, by_source=by_source, totals=totals,
+        observed_level_violations=totals["selected_level_violations"],
+        first_observed_violation_examples=mismatches,
+    )
+
+
 def paired_level_response_metrics(
     reference_protocol, fixed_protocol, reference, fixed, *, repeats=5000, seed=20261125
 ):
@@ -932,6 +1007,10 @@ def paired_level_response_metrics(
     )
     result["cold_level_coverage"] = cold_level_coverage(
         reference_protocol["population"], reference, level, fixed
+    )
+    result["fixed_trace_audit"] = level_trace_audit(
+        fixed_protocol["population"], fixed, level,
+        check_scored_objects=constrained.get("policy") == "pretrained_checkpoint",
     )
     return result
 

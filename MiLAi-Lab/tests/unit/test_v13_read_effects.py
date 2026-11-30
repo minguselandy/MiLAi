@@ -11,6 +11,47 @@ def module(monkeypatch):
     return importlib.import_module("report_memory_control_v13_read_effects")
 
 
+def test_fixed_trace_audit_reconciles_chosen_level_and_scored_objects():
+    from milai_lab.scorers.memory_control_episode_metrics import level_trace_audit
+
+    menu = [
+        dict(id="read0", kind="READ", parameters={"index": 0}),
+        dict(id="context0", kind="READ", parameters={"index": 0, "expand_context": True}),
+        dict(id="context1", kind="READ", parameters={"index": 1, "expand_context": True}),
+        dict(id="read2", kind="READ", parameters={"index": 2}),
+        dict(id="handoff", kind="HANDOFF", parameters={}),
+    ]
+    pop = {"tasks": [dict(task_id=i, dataset="qasper") for i in (1, 2, 3)]}
+    packets = {
+        i: dict(
+            control={"trace": [dict(actions=menu, selected=selected, selection_mode="policy")]},
+            costs={"scored_read_objects": 3},
+        )
+        for i, selected in enumerate(("read0", "context1"), 1)
+    }
+    low = level_trace_audit(pop, packets, "lowest_available", check_scored_objects=True)
+    assert low["observed_level_violations"] == 0
+    counts = low["totals"]
+    assert (
+        counts["public_read_object_opportunities"]
+        == counts["allowed_read_object_opportunities"]
+        == 6
+    )
+    assert (
+        counts["recorded_scored_objects"] == 6 and counts["tasks_with_object_meter_mismatch"] == 0
+    )
+    assert counts["selected_object_had_both_levels"] == 1 and counts["tasks_without_trace"] == 1
+    strict = level_trace_audit(pop, packets, "R2", check_scored_objects=True)
+    assert strict["observed_level_violations"] == 1
+    assert strict["totals"]["expected_scored_objects_on_metered_tasks"] == 4
+    assert strict["totals"]["tasks_with_object_meter_mismatch"] == 2
+    high = level_trace_audit(pop, packets, "highest_available", check_scored_objects=True)
+    assert (
+        high["observed_level_violations"] == 1
+        and high["totals"]["tasks_with_object_meter_mismatch"] == 0
+    )
+
+
 def test_expensive_subset_uses_total_cost_and_observed_native_quality(monkeypatch):
     m = module(monkeypatch)
     base = dict(
