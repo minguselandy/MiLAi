@@ -289,7 +289,7 @@ def aggregate(root):
 
     training_snapshot = {}
     if (root / "weights/round-models").is_dir():
-        from report_memory_control_v13_curves import training_resource_inventory
+        from report_memory_control_v13_training_resources import training_resource_inventory
 
         training_snapshot["controller_training_resources"] = training_resource_inventory(root)
     return dict(

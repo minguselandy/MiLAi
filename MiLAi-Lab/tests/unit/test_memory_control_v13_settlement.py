@@ -142,6 +142,10 @@ def test_project_training_resources_count_shared_fit_once_and_preserve_partial_c
         )
     )
     from_disk = training_resource_inventory(tmp_path)
+    # A long-running round driver can already hold a curve module from before the inventory existed.
+    monkeypatch.delattr(
+        importlib.import_module("report_memory_control_v13_curves"), "training_resource_inventory"
+    )
     assert aggregate(tmp_path)["controller_training_resources"] == from_disk
     assert len(from_disk["fits"]) == 1 and from_disk["observed_fit_job_gpu_hours"] == 1
     assert from_disk["all_fit_job_windows_covered"]
