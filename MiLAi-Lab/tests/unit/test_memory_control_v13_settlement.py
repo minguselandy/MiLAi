@@ -361,6 +361,10 @@ def test_reader_cost_rejects_two_new_claims_on_the_same_ledger_slot(tmp_path, mo
     result = tool.aggregate(tmp_path)
     assert result["totals"]["settled_new_requests"] == 1
     assert result["totals"]["reused_results"] == 1
+    unclassified = result["by_purpose"]["collection/unclassified"]
+    assert unclassified["settled_new_requests"] == 1
+    assert unclassified["reused_results"] == 1
+    assert unclassified["producer_directories"] == 2
     packet("misbound", 1)
     with pytest.raises(ValueError, match="claimed twice"):
         tool.aggregate(tmp_path)
