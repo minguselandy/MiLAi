@@ -21,6 +21,18 @@ from milai_lab.scorers.memory_control_episode_metrics import QUALITY_AXES, input
 from milai_lab.scorers.memory_control_native import musique_pair
 
 
+def task_evidence(db, task, pool):
+    gold = task_annotation(db, task)
+    if task["dataset"] == MUSIQUE:
+        gold["object_locators"] = [
+            (oid, json.loads(location))
+            for oid, location in db.execute(
+                "SELECT id,location FROM objects WHERE root_id=?", (task["root_id"],)
+            )
+        ]
+    return evidence_for(task["dataset"], gold, pool)
+
+
 def admitted(pool, focus, evidence):
     views = [pool.views[vid] for vid in focus]
     ranges = [span for view in views for span in view.ranges]
@@ -81,15 +93,7 @@ def diagnose(data, gold_run, arms):
             if task is None or (task["dataset"], task["native_group"]) != (source, group):
                 raise ValueError("Native task identity differs from frozen DEV population")
             pool = CorpusPool(db, task["root_id"])
-            gold = task_annotation(db, task)
-            if source == MUSIQUE:
-                gold["object_locators"] = [
-                    (i, json.loads(loc))
-                    for i, loc in db.execute(
-                        "SELECT id,location FROM objects WHERE root_id=?", (task["root_id"],)
-                    )
-                ]
-            evidence = evidence_for(source, gold, pool)
+            evidence = task_evidence(db, task, pool)
             ref = guide[tid]["annotation_coverage"]
             if len(evidence.sets) != ref["complete_evidence_sets"]:
                 raise ValueError("Annotation definitions changed")

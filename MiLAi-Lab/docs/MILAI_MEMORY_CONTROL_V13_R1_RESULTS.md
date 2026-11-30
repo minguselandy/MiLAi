@@ -243,6 +243,12 @@ DQ 每题实际评分读对象数从 29.3 增至 64.9，控制器前向从 264.9
 
 该窗口关闭时，项目账本累计 22,003 次已结算新请求，未知费用为零。相对 6k 主表新增的 3,015 次分别来自三臂 TUNE605 和八臂 16 候选迁移。[阶段费用](/cra/milai-experiments/v13-qrag/r1/candidate-transfer-16/project-reader-costs.json)
 
+### 原开发队列上的索引对照
+
+Persona 在原始 32 候选下仍有 28/48 道有标注题无法覆盖完整证据。为定位缺口，附加分析在同一 DEV150 上比较两个 BM25 索引。每个原焦点页面保留标识、公开预览前缀、次序和查询，仅将可检索正文改为它能合法展开的最高视图；没有展开视图的页面沿用原文。三来源共享此规则。主要读出是 Persona 在 32 候选下的完整标注证据覆盖率差，区间按原生组配对重采样。另报完整候选库的覆盖上限，以及八个原 6k 部署在原 8 候选可达、不可达子集上的已付原生质量。索引调整仅评价证据可达性。
+
+这项探索在看到原 DEV 可达性后登记，候选、预算、交付与全部正式部署继续使用已经冻结的协议。CPU 计算排在正式派发结束后，防止额外索引工作影响独立确认的时延测量。[开发分析登记](/cra/milai-experiments/v13-qrag/r1/retrieval-index-dev/registration.json)
+
 ## 12k 自身策略采集
 
 2026-11-29 09:33，DQ 自己的 6k→12k 新增包关闭。生成标签的冻结 continuation 是 DQ 6k，8 个可评分对象、2,048-token 预算与完整 episode 合同均与登记一致。训练集 1,596 个根来自 1,388 个原生组，MuSiQue、QASPER、Persona 的新增反馈分别是 3,786、1,637、577。6,000 次新物理请求全数可结算，24 次已付格式失败包含在内。Reader 实际输入 6,702,679、输出 380,307 tokens。该调用额外复用 105 条相容结果，未知费用与未归包曝光均为零。
@@ -494,6 +500,8 @@ PQ-A 对 DQ 的宏质量差为 +1.85 点 [−0.63, +4.37]，等权输入多 32.9
 
 16:32 完成正式登记，16:46:33 发出首个确认窗口。PQ-A 的三个拟合与 DQ 的三个拟合、一个固定 B1 共享同一份未曝光确认队列。MuSiQue 为 502 题、251 对，QASPER 为 569 题、160 篇，Persona 为 4,994 题、199 人。7 个唯一部署共登记 42,455 次首调用和 2,660 个轮换窗口。两项比较分别涉及 36,390、24,260 个任务部署槽，其中 18,195 个 PQ-A 槽共享。注册时开发数据缺少同时覆盖 Reader、控制器、检索和预处理的完整共同成本，因此三档容量都无法识别联合工程功效，登记程序选用了最大可用容量。[正式登记](/cra/milai-experiments/v13-qrag/r1/final-6000/confirmation/registration/registration.json) [运行状态](/cra/milai-experiments/v13-qrag/r1/registered-confirmation-status.json)
 
+七个部署各自落盘的运行协议含完全相同的登记题序和 15 项比较设置。Reader 均为 Qwen3.6-35B-A3B-FP8，温度 0，关闭思考模式，输出上限 512 tokens。选项排序种子为 20261118，每个实际请求另行记录 provider seed。材料交付统一使用来源区间的并集，按相同原生评分器评价。各法的输入用量和控制器时延仍由各自实际轨迹产生。
+
 以“来源、原生组”二元组核对，登记的 610 组与既有角色表中的独立确认组逐一相符，与其中的 TRAIN 20,877 组、TUNE 2,808 组、CALIBRATION 39 组及 RESERVED 349 组均无交集。六个学习部署的拟合合同合计登记 20,821 个不同的组，全部属于 TRAIN。实际使用的 DEV150、校准 99 题及 TUNE605 名单分别覆盖 54、39、222 组，也都与独立确认组分离。覆盖范围限于本项目可访问的模型合同、数据角色和历史运行记录。[既有原生组清单](/cra/milai-experiments/v13-qrag/inventory-current/native-groups.tsv.gz) [历史数据与原生结果核对](/cra/milai-experiments/v13-qrag/fresh-sources/final-packet-ledger-audit.json) [登记任务名单](/cra/milai-experiments/v13-qrag/r1/final-6000/confirmation/registration/population.json)
 
 对登记中的 1 点质量差功效进行了仅使用开发结果与登记组规模的复核。原模拟为每个目标组选取大小最近的 DEV 组，却按原 DEV 来源整体均值中心化。Persona 的 70 个 DEV 组每组 1–7 题，只有一个组有 7 题。正式队列的 199 个人格组每组 10–42 题，按最近大小规则全部指向这个开发组。全容量下，原中心化让同骨干比较的模拟宏残差均值为 +4.27 点，实际设置的名义 1 点情景平均因此变成约 +5.27 点。对 B1 的质量规划相应偏移为 +3.31 点。原登记中同骨干的 97.2% 因而高估了检测 1 点效应的功效。用登记时的代码和相同随机种子重新运行，仅从 DEV 数据精确复现了原先的 97.2%（同骨干）和 100%（对 B1 的质量单项）。[原规划复算](/cra/milai-experiments/v13-qrag/r1/final-6000/confirmation/registered-power-replay.json)
@@ -570,3 +578,19 @@ CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=4 "$PY" tools/report_memory_control_v13_
   --root "$R" --through 24000 --policy PQ-A --baseline DQ \
   --output "$R/r1/policy-a11-f11-24000/learning-curves"
 ```
+
+### 用已结算记录复算独立确认
+
+全部登记窗口关闭后，以下命令使用原七个部署的逐题记录复算分来源质量、组配对区间、两项 Holm 检验和资源分项。第二条命令从项目采集收据与评价窗口重算费用。两条命令均在本地读取已有记录，新增 Reader 调用为零。输出写入实验目录中的新子目录。
+
+```bash
+CONFIRM="$R/r1/final-6000/confirmation"
+REPLAY=$(mktemp -d "$R/r1/readout-replay.XXXXXX")
+"$PY" tools/confirm_memory_control_v13.py readout \
+  --registration "$CONFIRM/registration" --runs "$CONFIRM/runs" \
+  --output "$REPLAY/result.json"
+"$PY" tools/report_memory_control_v13_project_cost.py \
+  --root "$R" --out "$REPLAY/project-reader-costs.json"
+```
+
+复算质量时可核对 `native_contrasts`、`holm_adjusted_p` 和 `findings`。复算费用时可核对总请求数、不同 provider 响应数与 `by_purpose` 分项，快照时间记录复算当时的时间。报告中以 `/cra/` 开头的路径指向保存真实收据、模型和数据库的实验主机。
