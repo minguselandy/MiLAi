@@ -169,13 +169,20 @@ class PretrainedControl(nn.Module):
             pending.rename(directory)
 
     @classmethod
-    def load(cls, directory: Path, *, device: str):
+    def load(cls, directory: Path, *, device: str, fresh_value_heads: bool = False):
         config = json.loads((directory / "controller.json").read_text())
         config.setdefault("history", False)
         model = cls(**config, device=device)
+        # Preserve the constructor initialization without consuming any further training RNG.
+        initial_heads = (
+            {k: v.detach().clone() for k, v in model.heads.state_dict().items()}
+            if fresh_value_heads else None
+        )
         model.load_state_dict(
             torch.load(directory / "control.pt", map_location="cpu", weights_only=True, mmap=True)
         )
+        if initial_heads is not None:
+            model.heads.load_state_dict(initial_heads)
         return model.eval()
 
 

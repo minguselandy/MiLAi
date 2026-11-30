@@ -55,6 +55,41 @@ def test_measured_pairs_and_microbatch_gradient():
     assert not q.grad[2].any()
 
 
+def test_loading_fresh_outcome_heads_changes_only_heads_and_preserves_rng(tmp_path):
+    import json
+
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    from milai_lab.methods.pretrained_control import PretrainedControl
+
+    class Tiny(PretrainedControl):
+        def __init__(self, *, device, history):
+            torch.nn.Module.__init__(self)
+            self.reranker = torch.nn.Linear(2, 3)
+            self.heads = torch.nn.ModuleList([torch.nn.Linear(3, 2) for _ in range(4)])
+            self.to(device)
+
+    torch.manual_seed(47)
+    parent = Tiny(device="cpu", history=True)
+    (tmp_path / "controller.json").write_text(json.dumps({"history": True}))
+    torch.save(parent.state_dict(), tmp_path / "control.pt")
+    torch.manual_seed(11)
+    expected = Tiny(device="cpu", history=True).heads.state_dict()
+    torch.manual_seed(11)
+    inherited = Tiny.load(tmp_path, device="cpu")
+    next_state = torch.get_rng_state()
+    torch.manual_seed(11)
+    fresh = Tiny.load(tmp_path, device="cpu", fresh_value_heads=True)
+    assert torch.equal(torch.get_rng_state(), next_state)
+    assert all(torch.equal(inherited.state_dict()[k], v) for k, v in parent.state_dict().items())
+    assert all(
+        torch.equal(fresh.reranker.state_dict()[k], v)
+        for k, v in parent.reranker.state_dict().items()
+    )
+    assert all(torch.equal(fresh.heads.state_dict()[k], v) for k, v in expected.items())
+    assert any(not torch.equal(inherited.heads.state_dict()[k], v) for k, v in expected.items())
+
+
 class Tokens:
     @staticmethod
     def encode(text, *, max_length, **kwargs):

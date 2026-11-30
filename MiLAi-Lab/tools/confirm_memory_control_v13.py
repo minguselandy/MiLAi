@@ -244,6 +244,7 @@ def validate_dev_family(paths, *, final=False, tune_subset=None):
             backbones.add(str(Path(read(ckpt / "controller.json")["backbone"]).resolve()))
             recipe.update(objective=contract["supervision_mode"])
             if arm["policy"] == "pretrained_checkpoint":
+                recipe["fresh_value_heads"] = bool(contract.get("fresh_value_heads"))
                 recipe.update(
                     {
                         k: contract[k]

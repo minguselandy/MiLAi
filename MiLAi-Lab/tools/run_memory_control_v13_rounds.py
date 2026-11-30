@@ -139,7 +139,7 @@ def collect(args, directory, calls, stage, mode, prior=None, sampler=None, share
         raise RuntimeError(f"Round closed with a different exposure at {directory}")
 
 
-def fit(args, name, data, parent, objective, scale):
+def fit(args, name, data, parent, objective, scale, *, fresh_value_heads=False):
     path = args.weights / name
     metrics = args.root / "fits" / name
     if (path / "run.json").exists():
@@ -147,6 +147,7 @@ def fit(args, name, data, parent, objective, scale):
         c = info["contract"]
         if (
             c["seed"] != args.fit_seed
+            or bool(c.get("fresh_value_heads")) != fresh_value_heads
             or c["supervision_mode"] != objective
             or c["parent"] != str(parent)
             or c["cost_scale"] != scale
@@ -187,6 +188,7 @@ def fit(args, name, data, parent, objective, scale):
         data / "packs",
         "--initialize",
         parent,
+        *(["--fresh-value-heads"] if fresh_value_heads else []),
         "--output",
         path,
         "--metrics",

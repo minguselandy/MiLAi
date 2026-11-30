@@ -256,8 +256,15 @@ def fit_locked(args):
     )
     population = sum(len(rows) for groups in roots.groups.values() for rows in groups.values())
     selected = min(args.probe or population, population)
+    fresh_heads = getattr(args, "fresh_value_heads", False)
+    if fresh_heads and (not args.initialize or args.objective == "evidence"):
+        raise ValueError("Fresh outcome heads require a parent checkpoint and terminal supervision")
     if args.initialize:
-        model = PretrainedControl.load(args.initialize, device=args.device)
+        model = PretrainedControl.load(
+            args.initialize,
+            device=args.device,
+            **({"fresh_value_heads": True} if fresh_heads else {}),
+        )
     else:
         model = PretrainedControl(args.backbone, device=args.device, object_batch=args.object_batch)
     parent_run = args.initialize.parent / "run.json" if args.initialize else None
@@ -369,6 +376,8 @@ def fit_locked(args):
         "probe": bool(args.probe),
         "fitted_groups": sorted(fitted),
     }
+    if fresh_heads:
+        contract["fresh_value_heads"] = True
     if args.objective in MATCHED:
         contract.update(
             pair_mask="observed_quality_future_and_immediate_cost",
@@ -697,6 +706,10 @@ if __name__ == "__main__":
         "--backbone", type=Path, default=Path("/cra/milai-experiments/v13-qrag/staging/gte/base")
     )
     p.add_argument("--initialize", type=Path)
+    p.add_argument(
+        "--fresh-value-heads", action="store_true",
+        help="Load the parent encoder and retain newly initialized control heads",
+    )
     p.add_argument("--probe", type=int, default=0, help="Explicitly diagnostic limited roots")
     p.add_argument("--epochs", type=int)
     p.add_argument("--seed", type=int, default=11)
