@@ -104,6 +104,56 @@ def test_selection_yield_keeps_unknown_cost_out_of_costlier_ties(tmp_path, monke
     assert row["source_coverage"]["qasper"]["observed_predefined_comparisons"] == 3
 
 
+def test_project_training_resources_count_shared_fit_once_and_preserve_partial_collection(
+    tmp_path, monkeypatch
+):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    from report_memory_control_v13_curves import training_resource_inventory
+    from report_memory_control_v13_project_cost import aggregate
+
+    fit = tmp_path / "weights/round-models/physical"
+    (fit / "fit-windows").mkdir(parents=True)
+    (fit / "run.json").write_text(
+        json.dumps(dict(status="completed", contract=dict(supervision_mode="direct", seed=11)))
+    )
+    (fit / "fit-windows/one.json").write_text(
+        json.dumps(
+            dict(
+                state="returned",
+                device_count=1,
+                wall_seconds=3600,
+                earlier_unmetered_fit=False,
+                scope="one GPU",
+            )
+        )
+    )
+    (fit.parent / "second-name").symlink_to(fit, target_is_directory=True)
+    data = tmp_path / "r1/collection/round"
+    (data / "compute").mkdir(parents=True)
+    (data / "round.json").write_text(json.dumps(dict(continuation_policy_id="trained")))
+    (data / "compute/partial.json").write_text(
+        json.dumps(
+            dict(
+                controller_devices=["cuda:0"],
+                controller_gpu_residency_hours=0.25,
+                controller_forward_gpu_ms=160,
+                complete_invocation=False,
+            )
+        )
+    )
+    from_disk = training_resource_inventory(tmp_path)
+    assert aggregate(tmp_path)["controller_training_resources"] == from_disk
+    assert len(from_disk["fits"]) == 1 and from_disk["observed_fit_job_gpu_hours"] == 1
+    assert from_disk["all_fit_job_windows_covered"]
+    assert from_disk["observed_collection_controller_gpu_hours"] == 0.25
+    assert not from_disk["all_collection_gpu_windows_covered"]
+    window = from_disk["collections"]["r1/collection/round"]
+    assert (
+        window["controller_forward_gpu_ms"] == 160
+        and window["preallocation_phase_wait_seconds"] is None
+    )
+
+
 def test_curve_gpu_hours_preserve_interrupted_windows_as_lower_bounds(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
     curves = importlib.import_module("report_memory_control_v13_curves")

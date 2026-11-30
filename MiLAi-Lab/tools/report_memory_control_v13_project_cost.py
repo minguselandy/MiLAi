@@ -287,12 +287,18 @@ def aggregate(root):
         grand.update(counts)
         runs.append(dict(path=str(directory.relative_to(root)), kind=kind, scope=detail, **counts))
 
+    training_snapshot = {}
+    if (root / "weights/round-models").is_dir():
+        from report_memory_control_v13_curves import training_resource_inventory
+
+        training_snapshot["controller_training_resources"] = training_resource_inventory(root)
     return dict(
         snapshot_utc=datetime.now(UTC).isoformat(),
         root=str(root),
         runs=runs,
         totals=grand,
         by_purpose=costs_by_purpose(root, runs, grand),
+        **training_snapshot,
         reconciled_observed_requests=(
             grand["settled_new_requests"]
             if not any(
