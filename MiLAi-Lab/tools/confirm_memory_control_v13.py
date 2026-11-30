@@ -375,6 +375,31 @@ def cap_candidate(data, audits, limit, arms, seed, prior):
     raise ValueError("Reader cap does not accommodate three-source whole groups")
 
 
+def registration_power_projection(power, use_cost):
+    """Distinguish a conditional simulation from estimable between-group power."""
+    transport = power["donor_transport"]
+    supported = not transport["single_donor_sources"]
+    conditional_joint = power["scenarios"][0]["joint_pass_probability"] if use_cost else None
+    return {
+        "donor_transport": transport,
+        "conditional_superiority_power_at_mde": power["quality_power_at_minimum_effect"],
+        "dev_groups_used": power["source_groups_used"],
+        "dev_groups_available": power["source_groups_available"],
+        "superiority_power_at_mde": power["quality_power_at_minimum_effect"] if supported else None,
+        "dev_quality_effects_by_fit": power["conservative_dev_design"]["seed_quality_delta_points"],
+        "conditional_joint_engineering_power": conditional_joint,
+        "joint_engineering_power_at_zero_quality_loss_20pct_true_savings": conditional_joint
+        if supported
+        else None,
+        "dev_resource_filter": power["cost_field"],
+        **(
+            {"unidentified_reason": "One source has only one matched donor group"}
+            if not supported
+            else {}
+        ),
+    }
+
+
 def register(args):
     if min(
         args.draws,
@@ -483,20 +508,7 @@ def register(args):
                     "unidentified_reason": str(exc),
                 }
                 continue
-            projections[key] = {
-                "dev_groups_used": power["source_groups_used"],
-                "dev_groups_available": power["source_groups_available"],
-                "superiority_power_at_mde": power["quality_power_at_minimum_effect"],
-                "dev_quality_effects_by_fit": power["conservative_dev_design"][
-                    "seed_quality_delta_points"
-                ],
-                "joint_engineering_power_at_zero_quality_loss_20pct_true_savings": power[
-                    "scenarios"
-                ][0]["joint_pass_probability"]
-                if use_cost
-                else None,
-                "dev_resource_filter": power["cost_field"],
-            }
+            projections[key] = registration_power_projection(power, use_cost)
         capacities.append({"capacity": cap, "projections": projections})
         joint = projections["practical"][
             "joint_engineering_power_at_zero_quality_loss_20pct_true_savings"

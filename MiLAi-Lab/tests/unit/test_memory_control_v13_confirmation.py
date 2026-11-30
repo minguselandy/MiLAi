@@ -565,6 +565,60 @@ def test_power_rejects_wrong_role_before_opening_packets(tmp_path, monkeypatch, 
         planning.power_dev_records(tmp_path, {"role": "dev", "v13_role": "tune"})
 
 
+def test_power_residuals_center_on_the_proposed_group_sizes():
+    import numpy as np
+
+    from milai_lab.runners.memory_control_confirmation import _transported_group_centers
+
+    # With oversized target groups, only the largest measured group is a nearest donor.
+    values = np.repeat(
+        np.array([[0.0, 10.0, 20.0], [2.0, 24.0, 20.0], [8.0, 31.0, 20.0]])[:, None, :], 3, axis=1
+    )
+    sizes, target = np.array([1, 2, 4]), np.array([10, 20])
+    donors, (q, c), support = _transported_group_centers(
+        values, sizes, target, paired_source=False, donor_strategy="nearest_size"
+    )
+    assert all(d.tolist() == [2] for d in donors)
+    assert q == 8 and c == 11 and support["distinct_donors"] == 1
+    assert support["groups_outside_observed_range"] == 2
+    assert support["expected_residual_using_raw_dev_center_points"] > 2
+    assert support["expected_centered_quality_residual_points"] == 0
+    _, centers, alternative = _transported_group_centers(
+        values, sizes, target, paired_source=False, donor_strategy="within_source"
+    )
+    assert centers == pytest.approx((10 / 3, 5 / 3))
+    assert alternative["distinct_donors"] == 3
+    assert alternative["expected_centered_quality_residual_points"] == pytest.approx(0)
+
+
+def test_registration_never_uses_single_donor_power_to_choose_a_small_budget(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    from confirm_memory_control_v13 import registration_power_projection
+
+    model = dict(
+        donor_transport={"single_donor_sources": ["personamem_v2"]},
+        source_groups_used={"personamem_v2": 2},
+        source_groups_available={"personamem_v2": 2},
+        quality_power_at_minimum_effect=1.0,
+        conservative_dev_design={"seed_quality_delta_points": [2.0] * 3},
+        scenarios=[{"joint_pass_probability": 1.0}],
+        cost_field="total_local_gpu_seconds",
+    )
+    out = registration_power_projection(model, True)
+    assert out["superiority_power_at_mde"] is None
+    assert out["joint_engineering_power_at_zero_quality_loss_20pct_true_savings"] is None
+    assert (
+        out["conditional_superiority_power_at_mde"]
+        == out["conditional_joint_engineering_power"]
+        == 1
+    )
+    supported = registration_power_projection(
+        dict(model, donor_transport={"single_donor_sources": []}), False
+    )
+    assert supported["superiority_power_at_mde"] == 1
+    assert supported["joint_engineering_power_at_zero_quality_loss_20pct_true_savings"] is None
+
+
 def test_tune_common_support_preserves_task_and_reader_roster_fields():
     from milai_lab.runners.memory_control_confirmation import same_tune_allocation
 
