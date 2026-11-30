@@ -1,6 +1,6 @@
 # MiLAi V13-R1 实验结果
 
-截至北京时间 2026-11-30 12:58，两个 24k 模型均已训练、重载，并在同一 DEV150 与完整 TUNE605 上完成评价。完整 TUNE 中，DQ 为 27.77 分、PQ-A 为 27.55 分，PQ-A−DQ 的三来源宏质量差为 −0.21 点 [−3.04, +2.52]。PQ-A 的 Reader 输入按三来源等权多 7.06%，按 605 题实际总量多 7.09%。6k 和 12k 阶段的输入优势在 24k 发生反转。按预先登记的规则，DQ 与 PQ-A 都以 6k 训练点进入等机会校准，最终方法和对照由校准后的 TUNE 和独立确认程序继续测量。
+截至北京时间 2026-11-30 13:11，两个 24k 模型均已训练、重载，并在同一 DEV150 与完整 TUNE605 上完成评价。完整 TUNE 中，DQ 为 27.77 分、PQ-A 为 27.55 分，PQ-A−DQ 的三来源宏质量差为 −0.21 点 [−3.04, +2.52]。PQ-A 的 Reader 输入按三来源等权多 7.06%，按 605 题实际总量多 7.09%。6k 和 12k 阶段的输入优势在 24k 发生反转。按预先登记的规则，DQ 与 PQ-A 的 6k 权重已开始等机会校准。最终方法和对照由校准后的完整 TUNE 冻结，再做独立确认。
 
 ## 2026-11-28 接手与费用
 
@@ -310,7 +310,7 @@ MuSiQue 原生评分要求同一题对的可答与不可答上下文都判断正
 
 计划第 9.2 节的条件探索选择独立拟合分歧。原 2k PQ 采样器在 72 个已曝光状态中标记 6 个，命中原部署 55 个错误中的 5 个，仅覆盖实测有限动作 regret 的 3.17%。在相同权重的四种三头组合中，两种仍命中 5 个错误，另两种命中 0 个。把探测预算固定为 6 个状态、在截止分数并列时均分机会，四种三头组合的期望 regret 覆盖为 3.17% 至 7.04%。在同一组 72 个状态中等概率抽取 6 个，期望覆盖为 8.33%。这些统计覆盖已曝光状态上的单个候选动作对，每对按单位价格计。[共享头与相同预算对照](/cra/milai-experiments/v13-qrag/r1/independent-warm-disagreement/shared-head-controls.json)
 
-独立拟合比较已登记在 24k 开发读出之后的串行窗口。使用已完成的 S1 种子 11、29、47，各自以相同 2k warm 反馈拟合原 paired 目标，复用已发布的 seed 11，另两份拟合也沿用最终复验的正常权重路径。每个独立模型先平均自己的四个头，再对三个模型应用原结构化分歧分数。主读出固定 seed 11 原部署的错误集合与探测预算，按来源和完整原生组报告配对区间，同时计量拟合时间、模型加载、三次前向开销。该实验新增训练与评价 Reader 请求均为零。独立拟合的覆盖结果待实际模型读出。[诊断登记](/cra/milai-experiments/v13-qrag/r1/independent-warm-disagreement/design.json) [运行状态](/cra/milai-experiments/v13-qrag/r1/independent-warm-disagreement/status.json)
+独立拟合比较已登记在 24k 开发读出之后的串行窗口。使用已完成的 S1 种子 11、29、47，各自以相同 2k warm 反馈拟合原 paired 目标，复用已发布的 seed 11，另两份拟合也沿用最终复验的正常权重路径。每个独立模型先平均自己的四个头，再对三个模型应用原结构化分歧分数。主读出固定 seed 11 原部署的错误集合与探测预算，按来源和完整原生组报告配对区间，同时计量拟合时间、模型加载、三次前向开销。该实验新增训练与评价 Reader 请求均为零。独立种子的实测对照见下文。[诊断登记](/cra/milai-experiments/v13-qrag/r1/independent-warm-disagreement/design.json) [运行状态](/cra/milai-experiments/v13-qrag/r1/independent-warm-disagreement/status.json)
 
 11 月 30 日 01:16，依据完整 TUNE605 和上述停止诊断，将 DQ 和 PQ-A 同时登记到 24k。两者在相同部署预算下均减少了读取，质量区间仍包含有实际意义的收益与损失。此次继续检验更长训练的质量与成本变化，保留 DQ 作均匀采集的直接监督对照。每种方法用自己的 12k 权重采集，各自最多新增 12,000 次训练反馈。三臂同期 DEV150 上限另计 450 次。跨采集种子的采样效率尚无重复证据。[训练登记](/cra/milai-experiments/v13-qrag/r1/selection-a11-24000.json) [DQ 实时收据](/cra/milai-experiments/v13-qrag/r1/collection/a11-DQ-24000/progress.json)
 
@@ -385,9 +385,19 @@ MuSiQue 的 100 对中，PQ-A 有 29 对通过充分性门控，DQ 有 27 对。
 
 12:57:42，完整 TUNE605 上六个已测部署的最高宏质量为 6k PQ-A 的 29.36099。开发容差为 1 点，只有这一个部署落入 28.36099 分以上的候选集合。按登记规则，两种方法共同选择 **6,000 次训练反馈曝光**进入下一阶段。24k DQ 虽有更低的工作量总输入（802,686 tokens），其 27.76674 分距最高值 1.59425 点。DQ 和 PQ-A 各以自己的 6k 权重获得五个相同的 λ 机会，正式方法和最强同骨干、实际基线将在校准后冻结。[共同训练点与六个实测依据](/cra/milai-experiments/v13-qrag/r1/training-point-through-24000/selection.json)
 
+三个预算的完整曲线和对应数表已按注册训练链与原生任务核对。TUNE 图的输入区间使用三来源等权的配对估计，表中另列按 605 题实际工作量计算的节省率。DEV150 图同时给出训练真实收费、控制器 GPU、推理资源和时延。[完整 TUNE605 配对曲线](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-24000/learning-curves/tune-paired.pdf) [TUNE 数表](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-24000/learning-curves/tune-paired.csv) [DEV150 分项表](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-24000/learning-curves/checkpoint-costs.csv)
+
+### 三个独立拟合种子的分歧读出
+
+13:10，已完成计划第 9.2 节候选 A 的复核。三份 paired warm 模型各使用相同的 2k 反馈，均为 54 次更新、1,650 个根曝光。复用 seed 11，seed 29 与 47 新增的训练循环分别为 301.93 与 315.63 秒。每个模型对同一批 72 个状态进行了 205 个编码前向批次，实测前向 GPU 秒依次为 3.127、2.893、2.874。seed 11 重算的头间净收益差与原 CUDA 记录逐值一致。诊断与重复拟合新增 Reader 请求均为零。[三份实际权重与前向计时](/cra/milai-experiments/v13-qrag/r1/independent-warm-disagreement/results.json)
+
+保持原 seed 11 的 55 个错误为共同分母，四个共享头在 72 个状态中标记 6 个正分，命中 5 个错误，覆盖 3.17% 的有限动作 regret。三个独立模型合计标记 41 个正分，命中 31 个错误，覆盖 55.81% 的 regret。按登记的相同 6 个探测名额比较，独立模型命中 4 个错误，覆盖 2.25% 的 regret。覆盖差为 −0.91 个百分点，按来源重采样 36 个完整原生组的 95% 区间为 [−6.20, +2.26] 个百分点。等概率抽取 6 个状态的期望 regret 覆盖为 8.33%。放宽标记数量带来的覆盖增加，在相同探测预算下没有表现为收益。独立拟合分歧的条件探索到此收束，正式选包沿用原 PQ-A。
+
+13:10，6k DQ 与 PQ-A 的五档 λ 已登记到 99 题的 CALIBRATION，10 个配置、70 个轮换窗口、990 次评价上限，首个真实窗口已开始。后续完整 TUNE 与独立确认沿用登记的数据角色。[校准规则](/cra/milai-experiments/v13-qrag/r1/final-6000/calibration-rule.json) [校准窗口](/cra/milai-experiments/v13-qrag/r1/final-6000/calibration/registration/registration.json)
+
 ## 执行入口和当前结论
 
-24k 出分前已冻结共同训练预算的选择规则。对 6k、12k、24k 的入选方法回读相同 TUNE605 的原生任务，在宏质量下界距离最优不超过 1 个百分点的部署中，以实测 Reader 输入总数选训练点。若入围部署有任何一个缺完整输入计量，则按质量选择。平局先取质量较高者，再取较早训练点。两种方法随后在这一共同训练点上，各自获得相同的五个 λ 校准机会。这里的 1 点是开发筛选容差，正式非劣性仍由独立确认检验。在已关闭的 6k 与 12k 上回放，该规则取 PQ-A 的 6k 点。正式决定还需 24k。最终开发队列通过内核进程句柄等待 24k 全套读出，随后顺序执行选择、校准、诊断、预算与粒度迁移、冻结数据上的复验。复验最多新增 2,420 次 TUNE 部署请求，新增训练 Reader 请求为零。[预算选择登记](/cra/milai-experiments/v13-qrag/r1/training-point-through-24000/rule.json) [两阶段真实回放](/cra/milai-experiments/v13-qrag/r1/verified-precalibration-stage-selection.json) [最终开发队列状态](/cra/milai-experiments/v13-qrag/r1/final-development-status.json)
+24k 出分前已冻结共同训练预算的选择规则。对 6k、12k、24k 的入选方法回读相同 TUNE605 的原生任务，在宏质量下界距离最优不超过 1 个百分点的部署中，以实测 Reader 输入总数选训练点。若入围部署有任何一个缺完整输入计量，则按质量选择。平局先取质量较高者，再取较早训练点。两种方法随后在这一共同训练点上，各自获得相同的五个 λ 校准机会。这里的 1 点是开发筛选容差，正式非劣性仍由独立确认检验。在当时已关闭的 6k 与 12k 上回放，该规则取 PQ-A 的 6k 点。加入真实 24k 结果后，三阶段正式选择仍为 6k。最终开发队列通过内核进程句柄等待 24k 全套读出，随后顺序执行选择、校准、诊断、预算与粒度迁移、冻结数据上的复验。复验最多新增 2,420 次 TUNE 部署请求，新增训练 Reader 请求为零。[预算选择登记](/cra/milai-experiments/v13-qrag/r1/training-point-through-24000/rule.json) [两阶段真实回放](/cra/milai-experiments/v13-qrag/r1/verified-precalibration-stage-selection.json) [最终开发队列状态](/cra/milai-experiments/v13-qrag/r1/final-development-status.json)
 
 独立确认已接到冻结三种子评价的下游。注册器按最终入选方法去重，用完整原生组和已测开发方差在 25%、50%、100% 容量格点上规划功效，并保存真实请求上限。登记完成后才轮换派发、做两项 Holm 主检验与项目费用汇总。Reader 输入同时报告三来源等权的配对变化和按注册题量汇总的工作量变化。后者先统计每个部署的完整输入总量，再在同一方法的拟合种子间取均值。11 月 30 日 01:41 时，训练已新增 1,275 次 DQ 反馈，独立确认仍为零次请求。[确认登记状态](/cra/milai-experiments/v13-qrag/r1/final-registration-status.json) [独立确认执行状态](/cra/milai-experiments/v13-qrag/r1/registered-confirmation-status.json)
 
@@ -442,6 +452,6 @@ CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=4 "$PY" tools/report_memory_control_v13_
 
 ```bash
 /usr/bin/python3 tools/report_memory_control_v13_curves.py paired-tune \
-  --root "$R" --through 12000 --policy PQ-A --baseline DQ \
-  --output "$R/r1/policy-a11-f11-12000/learning-curves"
+  --root "$R" --through 24000 --policy PQ-A --baseline DQ \
+  --output "$R/r1/policy-a11-f11-24000/learning-curves"
 ```
