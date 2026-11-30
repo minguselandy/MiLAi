@@ -397,7 +397,11 @@ MuSiQue 的 100 对中，PQ-A 有 29 对通过充分性门控，DQ 有 27 对。
 
 12:57:42，完整 TUNE605 上六个已测部署的最高宏质量为 6k PQ-A 的 29.36099。筛选取原生评分缺测范围的下界。本次六个部署的评分都完整，下界即实测宏质量。在 1 点开发容差内，只有这一个部署达到 28.36099 分的入围线。按登记规则，两种方法共同选择 **6,000 次训练反馈曝光**进入下一阶段。24k DQ 虽有更低的工作量总输入（802,686 tokens），其 27.76674 分距最高值 1.59425 点。DQ 和 PQ-A 各以自己的 6k 权重获得五个相同的 λ 机会，正式方法和最强同骨干、实际基线将在校准后冻结。[共同训练点与六个实测依据](/cra/milai-experiments/v13-qrag/r1/training-point-through-24000/selection.json)
 
-三个预算的完整曲线和对应数表已按注册训练链与原生任务核对。TUNE 图的输入区间使用三来源等权的配对估计，表中另列按 605 题实际工作量计算的节省率。DEV150 图同时给出训练真实收费、控制器 GPU、推理资源和时延。[完整 TUNE605 配对曲线](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-24000/learning-curves/tune-paired.pdf) [TUNE 数表](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-24000/learning-curves/tune-paired.csv) [DEV150 分项表](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-24000/learning-curves/checkpoint-costs.csv)
+三个预算的完整曲线和对应数表已按注册训练链与原生任务核对。TUNE 图的输入区间使用三来源等权的配对估计，表中另列按 605 题实际工作量计算的节省率。DEV150 图同时给出训练真实收费、控制器 GPU、推理资源和时延。[完整 TUNE605 配对曲线](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-24000/learning-curves/tune-paired.pdf) [TUNE605 三个预算的完整数表](MILAI_MEMORY_CONTROL_V13_R1_TUNE_CURVE.csv) [DEV150 分项表](/cra/milai-experiments/v13-qrag/r1/policy-a11-f11-24000/learning-curves/checkpoint-costs.csv)
+
+![PQ-A 对 DQ 在三个反馈预算上的配对质量差与 Reader 输入节省率](figures/memory-control-v13-r1-tune-paired.png)
+
+图中每个点来自相同的 605 个开发任务。左图的三个质量差区间均跨零。右图按三来源等权计算，PQ-A 在 6k、12k 节省 Reader 输入，在 24k 增加输入。横轴表示每个方法取得的训练反馈曝光量，实际收费见数表。
 
 ### 三个独立拟合种子的分歧读出
 
