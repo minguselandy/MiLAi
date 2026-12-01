@@ -101,6 +101,7 @@ def main():
     )
     parser.add_argument("--peer-arm", choices=("abs_s", "adv_s", "adv_x"))
     parser.add_argument("--no-set", action="store_true")
+    parser.add_argument("--close-accounts", action="store_true")
     args = parser.parse_args()
     if args.stage in {"calibrate-cost", "evaluate"}:
         # Same CPU execution settings for all six primary arms and any retrieval transfer.
@@ -226,6 +227,13 @@ def main():
     else:
         from report_memory_control_v13_r2 import calibrate_cost, evaluate, report_natural, suite
 
+        if args.close_accounts:
+            if args.stage != "report":
+                parser.error("--close-accounts requires the report stage")
+            from report_memory_control_v13_r2 import close_accounts
+
+            close_accounts(project)
+            return
         if args.measure_calibration_workload:
             if args.stage != "calibrate-cost" or args.study != "primary":
                 parser.error("The resource replay applies to the frozen primary cost calibration")

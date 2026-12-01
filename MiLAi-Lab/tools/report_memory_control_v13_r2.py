@@ -1055,3 +1055,68 @@ def frozen_development(root):
         fit_seeds=[11, 29, 47],
         new_confirmation_scores_read=0,
     )
+
+
+def close_accounts(root):
+    """Close the phase and project ledgers against distinct physical provider responses."""
+    from report_memory_control_v13_project_cost import aggregate
+
+    out = root / "r2"
+    requests = {}
+    for stage in ("collect-pilot", "collect-main"):
+        row = read(out / stage / "accounting.json")
+        requests[stage] = dict(
+            physical=row["physical_reader_requests"], unknown=row["unknown_reservations"]
+        )
+    for path in sorted((out / "natural").glob("*/*/runs/dispatch-summary.json")):
+        run = read(path)
+        if run["status"] != "COMPLETED":
+            raise ValueError(f"Open natural dispatch {path.parent}")
+        tag = path.parents[2].name
+        if tag in requests:
+            raise ValueError("Duplicate stage billing identity")
+        requests[tag] = dict(
+            physical=run["known_reader_calls"], unknown=run["unknown_packet_charges"]
+        )
+
+    def allocated(key):
+        return requests[key]["physical"] + requests[key]["unknown"]
+
+    p1 = allocated("collect-pilot")
+    p2 = allocated("collect-main") + allocated("primary")
+    p3 = sum(allocated(k) for k in requests if k.startswith(("tune-f", "controls-f", "brackets-f")))
+    transfer = allocated("retrieval-f11") if "retrieval-f11" in requests else 0
+    if p1 > 960 or p2 > 3204 or p3 > 5000 or p1 + p2 + p3 > 9164 or transfer > 450:
+        raise ValueError("A registered R2 Reader ceiling was exceeded")
+    known = sum(r["physical"] for r in requests.values())
+    unknown = sum(r["unknown"] for r in requests.values())
+    r2 = aggregate(out)
+    project = aggregate(root)
+    historic = read(root / "r1/deployment-batching/project-reader-costs.json")
+    if (
+        r2["totals"]["settled_new_requests"] != known
+        or project["totals"]["settled_new_requests"]
+        != known + historic["totals"]["settled_new_requests"]
+    ):
+        raise ValueError("Publication differs from original project plus R2 physical charges")
+    publish(
+        out / "final-accounting.json",
+        dict(
+            stages=requests,
+            known_physical_requests=known,
+            unknown_reservations=unknown,
+            p1=p1,
+            p2=p2,
+            p3=p3,
+            retrieval_transfer=transfer,
+            totals=r2["totals"],
+            project_totals=project["totals"],
+            r2_distinct_responses=r2["distinct_observed_provider_requests"],
+            cumulative_distinct_responses=project["distinct_observed_provider_requests"],
+            r2_checked_slots=r2["distinct_checked_slots"],
+            cumulative_checked_slots=project["distinct_checked_slots"],
+            inherited_project_total=historic["totals"]["settled_new_requests"],
+            resource_replay=str(out / "calibration/primary-resource-replay/workload.json"),
+            sha_validation=False,
+        ),
+    )
