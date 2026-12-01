@@ -126,3 +126,65 @@ def root_loss(
     if differences:
         losses += pair_weight * torch.stack(differences).mean(0)
     return losses @ head_weights, len(differences)
+
+
+def r2_root_terms(row, logits, future, semantics, head_weight, scale):
+    """Return local weighted components and the signed per-head candidate advantage for L_X."""
+    from milai_lab.methods.pretrained_control import quality_advantage
+
+    q = logits.sigmoid()
+    anchor = row["anchor"]
+    advantage = quality_advantage(q, anchor, semantics)
+    heads = q.new_tensor(head_weight)
+    heads = heads / heads.sum()
+    zero = logits.sum() * 0.0
+    local = dict(advantage=zero, value=zero, reconstruction=zero, cost=zero)
+
+    def huber(values, labels):
+        target = values.new_tensor(labels)[:, None].expand_as(values)
+        return F.smooth_l1_loss(values, target, reduction="none").mean(0) @ heads
+
+    y = row["quality"]
+    stop = y[anchor]
+    if stop is not None:
+        local["value"] = huber(q[[anchor]], [stop])
+        ix = [i for i, is_read in enumerate(row["read"]) if is_read and y[i] is not None]
+        if ix:
+            local["advantage"] = huber(advantage[ix], [y[i] - stop for i in ix])
+            local["reconstruction"] = huber(q[anchor] + advantage[ix], [y[i] for i in ix])
+    ix = [i for i, y in enumerate(row["cost"]) if y is not None]
+    if ix:
+        local["cost"] = huber(future[ix], [row["cost"][i] / scale for i in ix])
+    candidate = row["pair_action"]
+    pair = None
+    if candidate is not None and stop is not None and y[candidate] is not None:
+        pair = advantage[candidate], y[candidate] - stop
+    return local, pair
+
+
+def r2_batch_terms(rows, outputs, semantics, root_weights, seed, scale):
+    """All components use actual batch root count. Complete units contribute once."""
+    totals = {}
+    pairs = {}
+    for row, (z, f) in zip(rows, outputs, strict=True):
+        group = row["source"] + "/" + row["group"]
+        heads = group_weights(seed, group)
+        weight = root_weights[group]
+        local, pair = r2_root_terms(row, z, f, semantics, heads, scale)
+        for name, value in local.items():
+            totals[name] = totals.get(name, 0) + weight * value
+        if row.get("unit") and pair is not None:
+            if row["unit"] not in pairs:
+                pairs[row["unit"]] = group, pair, weight
+                continue
+            first_group, (left, y), first_weight = pairs.pop(row["unit"])
+            if first_group != group:
+                raise ValueError("Cross-state unit crossed native groups")
+            estimate, target = left - pair[0], y - pair[1]
+            err = F.smooth_l1_loss(estimate, torch.full_like(estimate, target), reduction="none")
+            h = z.new_tensor(heads)
+            totals["cross"] = totals.get("cross", 0) + (first_weight + weight) / 2 * (
+                err @ h / h.sum()
+            )
+    totals.setdefault("cross", outputs[0][0].sum() * 0)
+    return {k: v / len(rows) for k, v in totals.items()}

@@ -497,13 +497,13 @@ class Receipts:
         return record
 
 
-def companion_task(db, task):
+def companion_task(db, task, *, role="train"):
     if task["dataset"] != MUSIQUE:
         return None
     rows = db.execute(
         """SELECT * FROM experiment_tasks WHERE dataset=? AND native_group=?
-                        AND experiment_role='train' AND id!=?""",
-        (MUSIQUE, task["native_group"], task["id"]),
+                        AND experiment_role=? AND id!=?""",
+        (MUSIQUE, task["native_group"], role, task["id"]),
     ).fetchall()
     if len(rows) != 1:
         raise ValueError("MuSiQue requires exactly one matching clean companion")

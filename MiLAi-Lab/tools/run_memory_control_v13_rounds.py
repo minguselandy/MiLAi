@@ -533,7 +533,7 @@ def record_mechanism_comparison(args, tag, point):
     write_json(output, report)
 
 
-def dispatch_development(suite, population, arms, seed, *, device="cuda"):
+def dispatch_development(suite, population, arms, seed, *, device="cuda", runs_name="dev"):
     """Execute, resume and account for one contemporaneous bounded development comparison."""
     from dispatch_memory_control_v13 import dispatch, order_contract, schedule
 
@@ -560,12 +560,12 @@ def dispatch_development(suite, population, arms, seed, *, device="cuda"):
     )
     publish(reg / "dispatch-schedule.json", schedule(contract, len(population["tasks"])))
     result = dispatch(
-        Namespace(registration=reg, runs=suite / "dev", device=device, limit_windows=None),
+        Namespace(registration=reg, runs=suite / runs_name, device=device, limit_windows=None),
         expected_role=population["v13_role"],
     )
     if result["status"] != "COMPLETED":
         raise RuntimeError("Selected development window is incomplete")
-    return {m: suite / "dev" / m for m in arms}
+    return {m: suite / runs_name / m for m in arms}
 
 
 def evaluate_selected_point(args, tag, selection, trained):

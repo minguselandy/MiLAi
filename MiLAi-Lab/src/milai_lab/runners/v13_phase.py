@@ -67,11 +67,26 @@ def activate(root: Path, allow, *, parallel=False, reason="", serial=False):
 
 
 @contextmanager
-def phase_unit(directory, unit, *, waiting=None):
+def phase_unit(directory, unit, *, waiting=None, inherited_fit_fd=None):
     if unit not in UNITS:
         raise ValueError(f"Unknown V13 work unit {unit}")
     if directory is None:
         yield
+        return
+    if inherited_fit_fd is not None:
+        # A bounded pair of fixed-device fits shares its supervising process's exclusive lease.
+        import os
+
+        current = state(directory)
+        if (
+            unit != "fit"
+            or current.get("allow") != ["fit"]
+            or current.get("state") != "active"
+            or not os.path.samestat(os.fstat(inherited_fit_fd), (directory / "units.lock").stat())
+        ):
+            raise ValueError("Invalid inherited fit-group lease")
+        fcntl.flock(inherited_fit_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield inherited_fit_fd
         return
     directory.mkdir(parents=True, exist_ok=True)
     last = object()
@@ -98,6 +113,6 @@ def phase_unit(directory, unit, *, waiting=None):
                 last = current
             time.sleep(0.5)
         try:
-            yield
+            yield lease.fileno()
         finally:
             fcntl.flock(lease, fcntl.LOCK_UN)

@@ -1,0 +1,159 @@
+"""Account distinct physical Reader requests and paired observations at their source."""
+
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from milai_lab.runners.control_policy_iteration import read_gzip
+from milai_lab.runners.control_r2_pool import d0_paths, parent_checkpoint, publish, read
+
+
+def account_stage(root, name):
+    base = root / "r2" / name
+    declaration = read(base / "complete.json")
+    slots, response_ids = set(), set()
+    verified_reuse = 0
+    roles = {}
+    groups_by_role = defaultdict(set)
+    n_units = 0
+    for role in ("train", "dev"):
+        folder = base / role
+        if not folder.exists():
+            continue
+        metrics = defaultdict(Counter)
+        tasks = set()
+        per_group = Counter()
+        for unit in declaration["units"]:
+            if unit["role"] != role:
+                continue
+            s, g = unit["source"], unit["native_group"]
+            groups_by_role[role].add((s, g))
+            if unit["task_id"] in tasks:
+                raise ValueError("Duplicated task within collection")
+            tasks.add(unit["task_id"])
+            per_group[s, g] += 1
+            m = metrics[s]
+            m["units"] += 1
+            m["complete"] += unit["complete"]
+            m["nonzero_quality_difference"] += unit["difference"] not in (None, 0)
+            m["family_" + unit["family"]] += 1
+            m["strict_steps_budget_match"] += int(
+                len(unit["prefixes"][0]) == len(unit["prefixes"][1])
+                and unit["remaining"][0] == unit["remaining"][1]
+            )
+            rp = folder / "repeat-targets" / (unit["unit_id"] + ".json")
+            if rp.is_file():
+                replicate = read(rp)
+                m["independently_repeated_units"] += 1
+                m["complete_repeats"] += replicate["complete"]
+                if unit["complete"] and replicate["complete"]:
+                    same = all(
+                        (a > 0) - (a < 0) == (b > 0) - (b < 0)
+                        for a, b in zip(
+                            unit["local_quality_advantage"],
+                            replicate["local_quality_advantage"],
+                            strict=True,
+                        )
+                    )
+                    m["both_local_quality_directions_stable_on_repeat"] += same
+            n_units += 1
+        sources = {
+            s: dict(
+                m,
+                native_groups=sum(ss == s for ss, g in per_group),
+                max_units_per_group=max(n for (ss, g), n in per_group.items() if ss == s),
+            )
+            for s, m in metrics.items()
+        }
+        meters = {}
+        for stream in ("receipts", "repeat-receipts"):
+            charges = Counter()
+            for p in (folder / stream).glob("*.json.gz"):
+                rec = read_gzip(p)
+                count = rec["actual_requests"]
+                origin = rec.get("measurement_reused_from")
+                if origin:
+                    prior = read_gzip(Path(origin))
+                    if (
+                        count != 0
+                        or prior.get("actual_requests") != 1
+                        or (
+                            rec["reader_wire"] != prior["reader_wire"]
+                            or rec["reader_result"] != prior["reader_result"]
+                        )
+                    ):
+                        raise ValueError("Cached wire lacks its original physical answer")
+                    verified_reuse += 1
+                if count:
+                    before, after = rec.get("ledger_before"), rec.get("ledger_after")
+                    if before is not None and after is not None:
+                        if after - before != count or any(
+                            slot in slots for slot in range(before, after)
+                        ):
+                            raise ValueError("Repeated physical billing slot")
+                        slots.update(range(before, after))
+                    rid = ((rec.get("reader_result") or {}).get("response") or {}).get("id")
+                    if rid:
+                        if rid in response_ids:
+                            raise ValueError("Two physical Reader charges claim the same response")
+                        response_ids.add(rid)
+                charges["records"] += 1
+                charges["unknown_reservations"] += int(count is None)
+                charges["physical_requests"] += count or 0
+                charges["companions_paid"] += (count or 0) * int(p.name.endswith("-peer.json.gz"))
+                charges["cached_wires"] += int(bool(rec.get("measurement_reused_from")))
+                charges["paid_failures"] += (count or 0) * int(not rec.get("grade"))
+                if count:
+                    for key in (
+                        "reader_input_tokens",
+                        "reader_output_tokens",
+                        "reader_wall_ms",
+                        "reader_lease_wait_ms",
+                    ):
+                        cost = rec["costs"].get(key)
+                        if cost is not None:
+                            charges[key] += cost
+                        else:
+                            charges["missing_" + key] += 1
+            meters[stream] = dict(charges)
+        roles[role] = dict(sources=sources, ledger=meters)
+    inherited = set(
+        read(parent_checkpoint(root, 11).parent / "run.json")["contract"]["fitted_groups"]
+    )
+    for path in d0_paths(root):
+        for pack in (path / "packs").glob("*.json.gz"):
+            row = read_gzip(pack)
+            inherited.add(row["source"] + "/" + row["native_group_id"])
+    if any(
+        s + "/" + g in inherited or (s, g) in groups_by_role["train"]
+        for s, g in groups_by_role["dev"]
+    ):
+        raise ValueError("DEV intersects inherited or new TRAIN groups")
+    paid = sum(
+        m.get("physical_requests", 0) for role in roles.values() for m in role["ledger"].values()
+    )
+    unknown = sum(
+        m.get("unknown_reservations", 0) for role in roles.values() for m in role["ledger"].values()
+    )
+    cap = 960 if name == "collect-pilot" else 3204 - 900
+    if paid + unknown > cap:
+        raise ValueError("Exceeded stage collection limit")
+    report = dict(
+        stage=name,
+        units=n_units,
+        roles=roles,
+        physical_reader_requests=paid,
+        unknown_reservations=unknown,
+        collection_request_ceiling=cap,
+        sha_validation=False,
+    )
+    publish(
+        base / "charge-reconciliation.json",
+        dict(
+            distinct_physical_slots=len(slots),
+            distinct_provider_answers=len(response_ids),
+            verified_cache_origins=verified_reuse,
+            unconfirmed_charges=unknown,
+        ),
+    )
+    publish(base / "accounting.json", report)
+    return report

@@ -31,6 +31,17 @@ from milai_lab.runners.pretrained_fit_closeout import (
 )
 
 
+def validate_host_scale_protocol(source, protocol):
+    if (
+        source["dataset_run_id"] != protocol["dataset_run"]
+        or source["memory_budget_tokens"] != protocol["material_budget"]
+        or source["observation"] != protocol["observation"]
+        or source["reader_model"] != protocol["reader"]["model_revision"]
+        or source["max_operations"] != protocol["environment"]["max_operations"]
+    ):
+        raise ValueError("Cost scale and collected branch protocol differ")
+
+
 def validate_terminal_pack(row):
     if row["continuation_mode"] != "full_episode" or row["split_role"] != "train":
         raise ValueError("Pack outside full TRAIN protocol")
@@ -62,6 +73,17 @@ def validate_terminal_pack(row):
             )
         ):
             raise ValueError("MuSiQue quality requires the native pair and its companion receipt")
+
+
+def restore_terminal_history(row):
+    """Restore the actual executable prefix for legacy packs without an explicit history."""
+    prefix = f"{row['task_id']}_"
+    if not row["root_state_id"].startswith(prefix):
+        raise ValueError("Unrecognized root identity")
+    history = row["root_state_id"][len(prefix):].split("-")
+    if row["online"]["observation"].setdefault("action_history", history) != history:
+        raise ValueError("Recorded action history disagrees with actual root prefix")
+    return row
 
 
 class TrainingRoots:
@@ -141,10 +163,7 @@ class TrainingRoots:
         else:
             with gzip.open(self.files[key]) as handle:
                 row = json.load(handle)
-            task_prefix = f"{row['task_id']}_"
-            if not row["root_state_id"].startswith(task_prefix):
-                raise ValueError("Unrecognized root identity")
-            history = row["root_state_id"][len(task_prefix) :].split("-")
+            return restore_terminal_history(row)
         obs = row["online"]["observation"]
         if obs.setdefault("action_history", history) != history:
             raise ValueError("Recorded action history disagrees with actual root prefix")
@@ -283,14 +302,7 @@ def fit_locked(args):
             scale, new_source = load_host_cost_scale(path)
             for directory in args.data:
                 protocol = json.loads((directory.parent / "round.json").read_text())
-                if (
-                    new_source["dataset_run_id"] != protocol["dataset_run"]
-                    or new_source["memory_budget_tokens"] != protocol["material_budget"]
-                    or new_source["observation"] != protocol["observation"]
-                    or new_source["reader_model"] != protocol["reader"]["model_revision"]
-                    or new_source["max_operations"] != protocol["environment"]["max_operations"]
-                ):
-                    raise ValueError("Cost scale and collected branch protocol differ")
+                validate_host_scale_protocol(new_source, protocol)
             if scale_source:
                 require_same_host_cost_scale(scale_source, new_source)
                 if model.cost_scale != scale:

@@ -35,6 +35,8 @@ def control_sequences(
     *,
     history: bool = True,
     diagnostic_evidence: dict[str, Any] | None = None,
+    trace: list | None = None,
+    no_set: bool = False,
 ):
     """Encode an object once for every offered level, and HANDOFF as its own object."""
     obs = online["observation"]
@@ -94,6 +96,28 @@ def control_sequences(
         ("Candidate menu", list(previews.values()), 7),
     ]
 
+    if no_set:
+        for idx, key in ((2, "observed_evidence"), (3, "visible_evidence")):
+            name, _, quota = fields[idx]
+            # Preserve the public number of opened items and the ordering of their slots.
+            fields[idx] = (
+                name,
+                evidence_text(
+                    [{"label": f"e{i}", "evidence": []} for i, _ in enumerate(obs.get(key) or [])]
+                ),
+                quota,
+            )
+        # Copy structural Host results only. A future Host may return free text with the result.
+        last = obs.get("last_result") or {}
+        structural = {k: last[k] for k in ("ok", "index", "candidates") if k in last}
+        for k, allowed in (("status", {"opened", "searched"}), ("visibility", {"visible"})):
+            if last.get(k) in allowed:
+                structural[k] = last[k]
+        action = last.get("action") or {}
+        structural["action"] = {key: action.get(key) for key in ("id", "kind")}
+        operation_history = obs.get("action_history", []) if history else []
+        fields[4] = ("Prior operations", {"history": operation_history, "last": structural}, 6)
+
     def encode(name, value):
         return tokenizer.encode(
             f"{name}\n{compact(value)}",
@@ -128,7 +152,7 @@ def control_sequences(
                     shared[index][:prefix] + (donor * (1 + needed // len(donor)))[:needed]
                 )
     sequences = []
-    for preview in object_rows:
+    for object_index, preview in enumerate(object_rows):
         pieces = [*shared, encode("Proposed object", preview)]
         sizes = [
             min(len(ids), max(1, usable * pct // 100))
@@ -142,6 +166,34 @@ def control_sequences(
         state_ids = [
             token for ids, size in zip(shared, sizes[:-1], strict=True) for token in ids[:size]
         ]
+        if trace is not None:
+            markers = tokenizer.build_inputs_with_special_tokens(
+                [-1001] * len(state_ids), [-1002] * sizes[-1]
+            )
+            offset = markers.index(-1001)
+            spans = {}
+            public_fields = [(name, value) for name, value, _ in fields] + [
+                ("Proposed object", preview)
+            ]
+            for k, ((name, value), size) in enumerate(zip(public_fields, sizes, strict=True)):
+                if k == len(public_fields) - 1:
+                    offset = markers.index(-1002)
+                full_length = len(
+                    tokenizer.encode(f"{name}\n{compact(value)}", add_special_tokens=False)
+                )
+                spans[name] = dict(
+                    start=offset, stop=offset + size, available=full_length, retained_prefix=size
+                )
+                offset += size
+            trace.append(
+                dict(
+                    object_index=object_index,
+                    action_ids=[
+                        a["id"] for a, i in zip(actions, owner, strict=True) if i == object_index
+                    ],
+                    fields=spans,
+                )
+            )
         sequences.append(
             tokenizer.build_inputs_with_special_tokens(state_ids, pieces[-1][: sizes[-1]])
         )

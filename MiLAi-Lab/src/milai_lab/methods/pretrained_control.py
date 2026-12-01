@@ -25,6 +25,22 @@ from milai_lab.methods.control_state_text import control_sequences
 from milai_lab.methods.memory_control import MemoryAction, MemoryControlState
 
 
+def current_delivery_index(actions):
+    anchors = [i for i, a in enumerate(actions) if a["kind"] == "HANDOFF" and not a["parameters"]]
+    if len(anchors) != 1:
+        raise ValueError("A state must offer exactly one current-delivery anchor")
+    return anchors[0]
+
+
+def quality_advantage(quality, anchor, semantics):
+    if semantics == "absolute_anchor":
+        return quality - quality[anchor]
+    if semantics != "signed_advantage":
+        raise ValueError("Expected R2 quality semantics")
+    mask = torch.arange(len(quality), device=quality.device)[:, None] != anchor
+    return (2 * quality - 1) * mask
+
+
 class PretrainedControl(nn.Module):
     def __init__(
         self,
@@ -35,6 +51,9 @@ class PretrainedControl(nn.Module):
         cost_scale: float = 2048.0,
         object_batch: int = 8,
         history: bool = True,
+        quality_semantics: str = "absolute_r1",
+        anchor_rule: str | None = None,
+        no_set: bool = False,
     ):
         super().__init__()
         if not (math.isfinite(cost_scale) and cost_scale > 0 and object_batch > 0):
@@ -45,6 +64,17 @@ class PretrainedControl(nn.Module):
         self.object_batch = object_batch
         self.encoder_batch_tokens = 2 * limit
         self.history = history
+        if quality_semantics not in {"absolute_r1", "absolute_anchor", "signed_advantage"}:
+            raise ValueError("Unknown quality semantics")
+        if (quality_semantics == "absolute_r1") != (anchor_rule is None):
+            raise ValueError("Quality semantics and anchor specification disagree")
+        if anchor_rule not in {None, "current_delivery"}:
+            raise ValueError("Unknown anchor")
+        self.quality_semantics, self.anchor_rule, self.no_set = (
+            quality_semantics,
+            anchor_rule,
+            no_set,
+        )
         self.tokenizer = AutoTokenizer.from_pretrained(str(self.backbone), local_files_only=True)
         self.reranker = AutoModelForSequenceClassification.from_pretrained(
             str(self.backbone),
@@ -73,17 +103,28 @@ class PretrainedControl(nn.Module):
         relevance = self.reranker.classifier(self.reranker.dropout(pooled))
         return torch.cat([pooled, relevance], -1)
 
-    def score(
-        self, online: dict[str, Any], *, diagnostic_evidence: dict[str, Any] | None = None
-    ) -> tuple[Tensor, Tensor]:
+    def initialize_r2(self, arm, *, no_set=False):
+        if self.quality_semantics != "absolute_r1" or arm not in {"abs_s", "adv_s", "adv_x"}:
+            raise ValueError("R2 initialization requires a fresh absolute parent")
+        with torch.no_grad():
+            for head in self.heads:
+                head[-1].weight[0].zero_()
+                head[-1].bias[0].zero_()
+        self.quality_semantics = "absolute_anchor" if arm == "abs_s" else "signed_advantage"
+        self.anchor_rule = "current_delivery"
+        self.no_set = no_set
+
+    def score(self, online, *, diagnostic_evidence=None) -> tuple[Tensor, Tensor]:
         sequences, owners, levels = control_sequences(
-            self.tokenizer,
-            online,
-            self.limit,
-            history=self.history,
-            diagnostic_evidence=diagnostic_evidence,
+            self.tokenizer, online, self.limit, history=self.history,
+            diagnostic_evidence=diagnostic_evidence, no_set=self.no_set,
         )
         _, features = numeric_rows(online)
+        logits, future = self.score_encoded(sequences, owners, levels, features)
+        return logits.sigmoid(), future
+
+    def score_encoded(self, sequences, owners, levels, features):
+        """Score arbitrary roots using their global action-to-object map and cached token IDs."""
         self.counters["input_tokens"] += sum(map(len, sequences))
         chunks = []
         start = end = None
@@ -121,7 +162,7 @@ class PretrainedControl(nn.Module):
                 [vectors, level.to(vectors), vectors.new_tensor(features)], dim=-1
             )
             raw = torch.stack([head(head_inputs) for head in self.heads], dim=1).float()
-            result = raw[:, :, 0].sigmoid(), F.softplus(raw[:, :, 1])
+            result = raw[:, :, 0], F.softplus(raw[:, :, 1])
         if start is not None:
             end.record(torch.cuda.current_stream(self.device))
             end.synchronize()
@@ -135,6 +176,9 @@ class PretrainedControl(nn.Module):
     def net_from_scores(
         self, online, quality: Tensor, future: Tensor, utility_lambda: float
     ) -> Tensor:
+        if self.quality_semantics != "absolute_r1":
+            anchor = current_delivery_index(online["actions"])
+            quality = quality_advantage(quality, anchor, self.quality_semantics)
         if not utility_lambda:
             return quality
         _, features = numeric_rows(online)
@@ -142,7 +186,10 @@ class PretrainedControl(nn.Module):
             preflight_tokens(action, row) / self.cost_scale
             for row, action in zip(features, online["actions"], strict=True)
         ]
-        return quality - utility_lambda * (future + future.new_tensor(immediate)[:, None])
+        cost = future + future.new_tensor(immediate)[:, None]
+        if self.quality_semantics != "absolute_r1":
+            cost = cost - cost[anchor]
+        return quality - utility_lambda * cost
 
     def save(self, directory: Path, *, completion=None):
         directory.parent.mkdir(parents=True, exist_ok=True)
@@ -160,6 +207,9 @@ class PretrainedControl(nn.Module):
                         "cost_scale": self.cost_scale,
                         "object_batch": self.object_batch,
                         "history": self.history,
+                        "quality_semantics": self.quality_semantics,
+                        "anchor_rule": self.anchor_rule,
+                        "no_set": self.no_set,
                     }
                 )
             )
