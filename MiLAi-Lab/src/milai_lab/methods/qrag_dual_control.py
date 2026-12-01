@@ -59,7 +59,8 @@ class QragDualControl(nn.Module):
         self.future_cost = nn.Sequential(
             nn.Linear(384 + len(ACTION_FIELDS) * 2, 64), nn.GELU(), nn.Linear(64, 1)
         )
-        self.counters = Counter(input_tokens=0, padded_tokens=0, forwards=0, forward_gpu_ms=0.0)
+        self.counters = Counter(input_tokens=0, padded_tokens=0, forwards=0, forward_gpu_ms=0.0,
+                                scored_read_objects=0)
         self.to(device)
 
     @property
@@ -181,6 +182,9 @@ class QragPolicy:
 
     @torch.inference_mode()
     def choose(self, state, actions):
+        self.model.counters["scored_read_objects"] += len({
+            a.parameters["index"] for a in actions if a.kind == "READ"
+        })
         logits = self.model.net(control_input(state, actions), self.penalty)
         if self.generator is None:
             index = logits.argmax().item()

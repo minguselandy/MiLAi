@@ -21,6 +21,7 @@ from milai_lab.runners.memory_control_confirmation import (
     full_tune_parent,
     plan_confirmation_power,
     power_dev_records,
+    same_tune_allocation,
 )
 from milai_lab.runners.memory_control_episode import (
     checkpoint_contract,
@@ -218,11 +219,32 @@ def validate_dev_family(paths, *, final=False, tune_subset=None):
                 or contract.get("probe")
             ):
                 raise ValueError("Fit seed or measured checkpoint provenance differs")
-            if final and contract["supervision_mode"] not in {"paired", "direct"}:
+            outcome = contract["supervision_mode"]
+            if outcome in {"tie_uniform", "net_uniform"}:
+                mass = contract.get("pair_stage_mass", {})
+                if (
+                    contract.get("pair_mask") != "observed_quality_future_and_immediate_cost"
+                    or "weighted_unit_mass" not in mass
+                    or "weighted_old_mass" not in mass
+                    or "kappa" not in mass
+                ):
+                    raise ValueError("Matched outcome fit lacks its stage coefficient contract")
+                unit = mass["weighted_unit_mass"]
+                expected = mass["weighted_old_mass"] / unit if unit else None
+                if mass["kappa"] != expected:
+                    raise ValueError("Matched coefficient disagrees with the fitted stage")
+                recipe.update(
+                    pair_mask=contract["pair_mask"],
+                    training_lambda=contract["utility_lambda"],
+                    cost_scale=contract["cost_scale"],
+                    pair_normalizer="stage_train_weighted_mass",
+                )
+            if final and outcome not in {"paired", "direct", "tie_uniform", "net_uniform"}:
                 raise ValueError("Final seed fits must be trained on actual terminal outcomes")
             backbones.add(str(Path(read(ckpt / "controller.json")["backbone"]).resolve()))
             recipe.update(objective=contract["supervision_mode"])
             if arm["policy"] == "pretrained_checkpoint":
+                recipe["fresh_value_heads"] = bool(contract.get("fresh_value_heads"))
                 recipe.update(
                     {
                         k: contract[k]
@@ -238,12 +260,15 @@ def validate_dev_family(paths, *, final=False, tune_subset=None):
         family_contract = recipe
         basis = len(paths) == 1 or arm.get("seed") == 11
         if basis and (
-            pop.get("subset_kind") is not None or (full_roster is not None and pop != full_roster)
+            pop.get("subset_kind") is not None
+            or (full_roster is not None and not same_tune_allocation(pop, full_roster))
         ):
             raise ValueError(
                 "Baseline ranking requires the full parent TUNE run for fit 11 or fixed policy"
             )
-        if common_roster is not None and pop not in (full_roster, common_roster):
+        if common_roster is not None and not any(
+            same_tune_allocation(pop, p) for p in (full_roster, common_roster)
+        ):
             raise ValueError("A fit readout uses neither its frozen subset nor its parent TUNE")
         original = summarize_run(path) if basis or common_roster is None else None
         if basis:
@@ -350,6 +375,31 @@ def cap_candidate(data, audits, limit, arms, seed, prior):
     raise ValueError("Reader cap does not accommodate three-source whole groups")
 
 
+def registration_power_projection(power, use_cost):
+    """Distinguish a conditional simulation from estimable between-group power."""
+    transport = power["donor_transport"]
+    supported = not transport["single_donor_sources"]
+    conditional_joint = power["scenarios"][0]["joint_pass_probability"] if use_cost else None
+    return {
+        "donor_transport": transport,
+        "conditional_superiority_power_at_mde": power["quality_power_at_minimum_effect"],
+        "dev_groups_used": power["source_groups_used"],
+        "dev_groups_available": power["source_groups_available"],
+        "superiority_power_at_mde": power["quality_power_at_minimum_effect"] if supported else None,
+        "dev_quality_effects_by_fit": power["conservative_dev_design"]["seed_quality_delta_points"],
+        "conditional_joint_engineering_power": conditional_joint,
+        "joint_engineering_power_at_zero_quality_loss_20pct_true_savings": conditional_joint
+        if supported
+        else None,
+        "dev_resource_filter": power["cost_field"],
+        **(
+            {"unidentified_reason": "One source has only one matched donor group"}
+            if not supported
+            else {}
+        ),
+    }
+
+
 def register(args):
     if min(
         args.draws,
@@ -373,7 +423,13 @@ def register(args):
         read(Path(info["selection_basis"]["run"]) / "protocol.json") for info in families.values()
     ]
     if any(
-        p["population"] != selection_protocols[0]["population"]
+        not (
+            p["population"] == selection_protocols[0]["population"]
+            or (
+                common_roster is not None
+                and same_tune_allocation(p["population"], selection_protocols[0]["population"])
+            )
+        )
         or p["comparison"] != selection_protocols[0]["comparison"]
         for p in selection_protocols[1:]
     ):
@@ -452,20 +508,7 @@ def register(args):
                     "unidentified_reason": str(exc),
                 }
                 continue
-            projections[key] = {
-                "dev_groups_used": power["source_groups_used"],
-                "dev_groups_available": power["source_groups_available"],
-                "superiority_power_at_mde": power["quality_power_at_minimum_effect"],
-                "dev_quality_effects_by_fit": power["conservative_dev_design"][
-                    "seed_quality_delta_points"
-                ],
-                "joint_engineering_power_at_zero_quality_loss_20pct_true_savings": power[
-                    "scenarios"
-                ][0]["joint_pass_probability"]
-                if use_cost
-                else None,
-                "dev_resource_filter": power["cost_field"],
-            }
+            projections[key] = registration_power_projection(power, use_cost)
         capacities.append({"capacity": cap, "projections": projections})
         joint = projections["practical"][
             "joint_engineering_power_at_zero_quality_loss_20pct_true_savings"
@@ -610,6 +653,34 @@ def measured_savings(pop, policy_costs, baseline_costs, repeats, seed):
     }
 
 
+def workload_reader_input(policy, baseline, tasks):
+    """Describe total Reader inputs for the actual roster, averaging repeated deployments."""
+    result = {"registered_tasks": tasks, "savings": None}
+    for name, family in (("policy", policy), ("baseline", baseline)):
+        totals = []
+        for run in family:
+            token = run.get("resources", {}).get("reader_input_tokens", {})
+            calls = run.get("actual_reader_calls")
+            if (
+                run.get("registered_tasks") != tasks
+                or run.get("reader_charge_lower_bound_only") is not False
+                or type(calls) is not int
+                or token.get("n", 0) != calls
+            ):
+                totals.append(None)
+            else:
+                totals.append(0 if calls == 0 else token.get("total"))
+        result[name + "_input_tokens_by_fit"] = totals
+        result[name + "_input_tokens_mean_across_fits"] = (
+            fmean(totals) if totals and None not in totals else None
+        )
+    policy_total = result["policy_input_tokens_mean_across_fits"]
+    ref_total = result["baseline_input_tokens_mean_across_fits"]
+    if policy_total is not None and ref_total is not None and ref_total > 0:
+        result["savings"] = 1 - policy_total / ref_total
+    return result
+
+
 def readout(args):
     reg, pop = [read(args.registration / p) for p in ("registration.json", "population.json")]
     schedule_status = None
@@ -673,6 +744,14 @@ def readout(args):
             )
             if k in m
         }
+        metrics[key]["source_weighting_of_reader_input_savings"] = (
+            "Ratio of equally weighted source mean inputs per task"
+        )
+        metrics[key]["registered_workload_reader_input"] = workload_reader_input(
+            [resources[a["name"]] for a in reg["families"][reg["final"]]["arms"]],
+            [resources[a["name"]] for a in reg["families"][reg["peers"][key]]["arms"]],
+            len(pop["tasks"]),
+        )
         metrics[key]["missing_quality_bounds_points"] = [
             bounds[0][0] - bounds[1][1],
             bounds[0][1] - bounds[1][0],

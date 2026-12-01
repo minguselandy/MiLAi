@@ -47,3 +47,13 @@ def numeric_rows(row: dict[str, Any]) -> tuple[list[float], list[list[float]]]:
             or any(len(a) != ACTION_WIDTH for a in features["actions"])):
         raise ValueError("The checkpoint requires complete, action-aligned numeric observations")
     return features["state"], features["actions"]
+
+
+def preflight_tokens(action, features):
+    """Exact online incremental material cost in tokens."""
+    if action["kind"] == "HANDOFF":
+        return 0.0
+    i = ACTION_FIELDS.index("incremental_tokens")
+    if features[i + len(ACTION_FIELDS)] and features[ACTION_FIELDS.index("cost_exact")]:
+        return features[i] * MATERIAL_UNIT
+    raise ValueError("Cost-aware policy requires exact Host READ preflight")

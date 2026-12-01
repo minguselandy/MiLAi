@@ -20,6 +20,18 @@ export TORCHINDUCTOR_CACHE_DIR="$assets/cache/torchinductor"
 export TRITON_CACHE_DIR="$assets/cache/triton"
 export PYTHONPATH="$project/scripts${PYTHONPATH:+:$PYTHONPATH}"
 
+# All native training and retrieval jobs share the serial project handoff. Recursive
+# train -> evaluate retains the same open file description through the shell.
+if [[ ${1:-} =~ ^(train|resume|initial|evaluate)$ ]]; then
+    mkdir -p "$result_dir"
+    resource="$result_dir/.native-resource.lock"
+    if [[ ! "${MILAI_REF_RESOURCE_FD:-}" =~ ^[0-9]+$ || ! "/proc/self/fd/${MILAI_REF_RESOURCE_FD:-}" -ef "$resource" ]]; then
+        exec {MILAI_REF_RESOURCE_FD}>"$resource"
+        export MILAI_REF_RESOURCE_FD
+    fi
+    flock -n "$MILAI_REF_RESOURCE_FD" || { echo "A V13 resource window is active" >&2; exit 1; }
+fi
+
 case "${1:-}" in
 prepare)
     mkdir -p "$experiment/reference" "$result_dir" "$model" "$assets/musique"
@@ -111,6 +123,7 @@ PYEOF
         fi
     fi
     cd "$source_dir"
+    fit_code=0
     /usr/bin/time -a -q -f '{"elapsed_seconds":%e,"cpu_user_seconds":%U,"cpu_sys_seconds":%S,"max_rss_kib":%M,"exit_code":%x}' \
         -o "$run/fit-attempts.jsonl" python3 -u train_q_rag.py envs=musique algo=pqn_e5_musique \
         "envs.data_path=$assets/musique-tune300" "algo.model.model_name=$model" \
@@ -118,7 +131,10 @@ PYEOF
         eval_episodes=300 seed=42 envs_parallel=1 max_action_length=110 \
         max_action_length_in_memory=110 +algo.pqn.hyperparams.critic_microbatch=2 \
         "logger.log_dir=$run" "+checkpoint_dir=$assets/checkpoints/$label" \
-        >> "$run/training.log" 2>&1
+        >> "$run/training.log" 2>&1 || fit_code=$?
+    if [[ "$fit_code" != 0 && "$fit_code" != 75 ]]; then
+        exit "$fit_code"
+    fi
     python3 - "$run" <<'PY'
 import json, sys
 from pathlib import Path
@@ -128,11 +144,28 @@ total = {key: sum(row[key] for row in rows) for key in ("elapsed_seconds", "cpu_
 total.update(max_rss_kib=max(row["max_rss_kib"] for row in rows), exit_code=rows[-1]["exit_code"], measured_attempts=len(rows))
 (run / "fit-resource.json").write_text(json.dumps(total) + "\n")
 PY
-    trained=$(dirname "$(find "$run" -name config.yaml -print -quit)")
+    mapfile -t configs < <(find "$run" -mindepth 2 -maxdepth 2 -name config.yaml)
+    [[ ${#configs[@]} -eq 1 ]]
+    trained=$(dirname "${configs[0]}")
+    if [[ "$fit_code" == 75 ]]; then
+        python3 - "$trained/window-exit.json" "${MILAI_REF_WINDOW_END_UPDATE:?}" "${MILAI_REF_TRAIN_STATE:?}" <<'PYEOF'
+import json, sys
+from pathlib import Path
+record = json.loads(Path(sys.argv[1]).read_text())
+expected = Path(sys.argv[3])
+if record["updates"] < int(sys.argv[2]) or not expected.is_file() or not expected.samefile(record["state"]):
+    raise ValueError("Native REF did not publish the requested restart boundary")
+PYEOF
+        exit 0
+    fi
     "$project/scripts/qrag_reference.sh" evaluate "$trained" > "$run/retrieval-validation.log" 2>&1
     ;;
 initial|evaluate)
     trained=$(realpath "${2:?provide upstream run directory containing config.yaml}")
+    if [[ -z "${MILAI_REF_BASE:-}" && -f "$trained/retrieval/initial/actor-binding.json" ]]; then
+        # Reopen the exact registered base when an early initial readout used a staged alias.
+        model=$(python3 -c 'from pathlib import Path; import json,sys; print(Path(json.loads(Path(sys.argv[1]).read_text())["base"]).parent)' "$trained/retrieval/initial/actor-binding.json")
+    fi
     exec {evaluation_lock}>"$trained/.retrieval-evaluation.lock"
     flock "$evaluation_lock"
     # Old single-actor summaries do not close the three-actor retrieval contrast.

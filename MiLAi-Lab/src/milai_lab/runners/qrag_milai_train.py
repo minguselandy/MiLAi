@@ -331,13 +331,21 @@ def train(args):
         initial_position = -1
         store = args.checkpoint_root or args.output
         with phase_unit(gate, "qr", waiting=report_wait):
-            restored = (
-                restore_resume(
-                    args.output, store / "checkpoint-12000", model, target, optimizer, cfg, receipts
-                )
-                if args.calls >= 12000
-                else None
-            )
+            restored = None
+            for boundary in (12000, 6000):
+                if args.calls >= boundary:
+                    restored = restore_resume(
+                        args.output,
+                        store / f"checkpoint-{boundary}",
+                        model,
+                        target,
+                        optimizer,
+                        cfg,
+                        receipts,
+                        calls=boundary,
+                    )
+                    if restored is not None:
+                        break
         restore_mode = (
             "restored_target_and_adam"
             if restored
@@ -353,7 +361,7 @@ def train(args):
             known_positions = measured["cumulative_quality_transitions"]
             if receipts.calls < total_calls or measured["feedback_calls"] != total_calls:
                 raise ValueError(
-                    "Restored 12k training state lacks its feedback trajectory bindings"
+                    "Restored QR training state lacks its feedback trajectory bindings"
                 )
             if args.calls == total_calls:
                 meter(finished=True)
@@ -436,7 +444,9 @@ def train(args):
                     if label["quality_observed"] or reader_cost is not None:
                         fitted_groups.add(f"{task['dataset']}/{task['native_group']}")
 
-                at_checkpoint = total_calls in {*QR_CHECKPOINTS, args.calls}
+                # A compatible reused trajectory can cost zero immediately after a resume.
+                # Flush only on reaching the next boundary, not again at the previous one.
+                at_checkpoint = total_calls == next_checkpoint
                 if len(episodes) >= args.batch or at_checkpoint:
                     tick = time.perf_counter()
                     actual_lr = learning_rate(args.lr, updates + 1, schedule_updates)
@@ -508,15 +518,23 @@ def train(args):
                             position,
                             roster_version=cfg.get("roster_version"),
                         )
-                        if total_calls == 12000:
+                        if total_calls in (6000, 12000):
                             save_resume(
                                 args.output,
-                                store / "checkpoint-12000",
+                                store / f"checkpoint-{total_calls}",
                                 model,
                                 target,
                                 optimizer,
                                 cfg,
+                                calls=total_calls,
                             )
+                            if (
+                                total_calls == 6000
+                                and not (args.output / "resume-6000.pt").is_file()
+                            ):
+                                raise RuntimeError(
+                                    "6k actor published but full training resume is missing"
+                                )
                         if not replaying_update:
                             current_update["checkpoint_wall_seconds"] = time.perf_counter() - saving
                             current_update["controller_gpu_residency_hours"] = (

@@ -22,7 +22,7 @@ from milai_lab.methods.control_cost_scale import (
     require_same_host_cost_scale,
 )
 from milai_lab.methods.pretrained_control import PretrainedControl
-from milai_lab.methods.pretrained_objective import group_weights, root_loss
+from milai_lab.methods.pretrained_objective import MATCHED, group_weights, observed_pairs, root_loss
 from milai_lab.runners.pretrained_fit_closeout import (
     finish_verified,
     fit_owner,
@@ -141,7 +141,7 @@ class TrainingRoots:
         else:
             with gzip.open(self.files[key]) as handle:
                 row = json.load(handle)
-            task_prefix = f'{row["task_id"]}_'
+            task_prefix = f"{row['task_id']}_"
             if not row["root_state_id"].startswith(task_prefix):
                 raise ValueError("Unrecognized root identity")
             history = row["root_state_id"][len(task_prefix) :].split("-")
@@ -191,6 +191,49 @@ class TrainingRoots:
                     del group_order[source]
 
 
+def stage_pair_mass(roots, weights, selected, epochs, seed, batch_size):
+    """Integrate the actual source/group weight and final partial batch in each traversal."""
+    stats = {}
+    old_mass = unit_mass = 0.0
+    for ep in range(epochs):
+        order = list(roots.epoch(random.Random(seed + ep), weights))[:selected]  # noqa: S311
+        counts = Counter((s, g) for _, s, g in order)
+        groups = Counter(s for s, g in counts)
+        mass = sum(weights[s] for s in groups)
+        for i, (key, source, group) in enumerate(order):
+            if key not in stats:
+                row = roots.row(key)
+                measured = {o["first_action_id"]: o for o in row["outcomes"]}
+                quality = list(observed_pairs(row, measured, common=False))
+                common = list(observed_pairs(row, measured, common=True))
+                stats[key] = (
+                    len(quality),
+                    len(common),
+                    sum(min(1.0, abs(d) / 0.05) for _, _, d in common),
+                )
+            _, n, total = stats[key]
+            if n:
+                batch = min(batch_size, selected - (i // batch_size) * batch_size)
+                omega = (
+                    weights[source]
+                    * selected
+                    / (mass * groups[source] * counts[source, group] * batch)
+                )
+                old_mass += omega * total / n
+                unit_mass += omega
+    return dict(
+        kappa=old_mass / unit_mass if unit_mass else None,
+        weighted_old_mass=old_mass,
+        weighted_unit_mass=unit_mass,
+        unique_quality_pairs=sum(v[0] for v in stats.values()),
+        unique_common_pairs=sum(v[1] for v in stats.values()),
+        common_roots=sum(v[1] > 0 for v in stats.values()),
+        status="matched"
+        if old_mass
+        else ("zero_reference_mass" if unit_mass else "no_common_pairs"),
+    )
+
+
 def fit(args):
     with fit_owner(args.output, args.metrics or args.output), fit_window(args.output, args.device):
         fit_locked(args)
@@ -213,8 +256,15 @@ def fit_locked(args):
     )
     population = sum(len(rows) for groups in roots.groups.values() for rows in groups.values())
     selected = min(args.probe or population, population)
+    fresh_heads = getattr(args, "fresh_value_heads", False)
+    if fresh_heads and (not args.initialize or args.objective == "evidence"):
+        raise ValueError("Fresh outcome heads require a parent checkpoint and terminal supervision")
     if args.initialize:
-        model = PretrainedControl.load(args.initialize, device=args.device)
+        model = PretrainedControl.load(
+            args.initialize,
+            device=args.device,
+            **({"fresh_value_heads": True} if fresh_heads else {}),
+        )
     else:
         model = PretrainedControl(args.backbone, device=args.device, object_batch=args.object_batch)
     parent_run = args.initialize.parent / "run.json" if args.initialize else None
@@ -314,7 +364,7 @@ def fit_locked(args):
             s: {"groups": len(groups), "roots": sum(map(len, groups.values()))}
             for s, groups in roots.groups.items()
         },
-        "pair_weight": 0.2 if args.objective == "paired" else 0.0,
+        "pair_weight": 0.2 if args.objective in MATCHED | {"paired"} else 0.0,
         "source_weights": weights,
         "lr": args.lr,
         "warmup_updates": warm,
@@ -326,6 +376,16 @@ def fit_locked(args):
         "probe": bool(args.probe),
         "fitted_groups": sorted(fitted),
     }
+    if fresh_heads:
+        contract["fresh_value_heads"] = True
+    if args.objective in MATCHED:
+        contract.update(
+            pair_mask="observed_quality_future_and_immediate_cost",
+            pair_stage_mass=stage_pair_mass(
+                roots, weights, selected, epochs, args.seed, args.batch
+            ),
+            utility_lambda=getattr(args, "utility_lambda", 0.05),
+        )
     if getattr(args, "evidence_order_map", None):
         contract["frozen_native_root_order"] = str(args.evidence_order_map.resolve())
         if getattr(args, "evidence_master", None):
@@ -452,6 +512,9 @@ def fit_locked(args):
                     group_weights(args.seed, group_name),
                     model.cost_scale,
                     pair_weight=contract["pair_weight"],
+                    objective=args.objective,
+                    kappa=contract.get("pair_stage_mass", {}).get("kappa"),
+                    utility_lambda=contract.get("utility_lambda", 0.05),
                 )
                 fraction = w / total_weight
                 (loss * fraction).backward()
@@ -484,12 +547,33 @@ def fit_locked(args):
                 name, p = selected_param
                 index = p.grad.abs().argmax()
                 before = p.flatten()[index].item()
+                if args.objective in MATCHED:
+                    hp = next(
+                        p
+                        for p in model.heads.parameters()
+                        if p.grad is not None and p.grad.abs().max().item() > 0
+                    )
+                    hi = hp.grad.abs().argmax()
+                    head_before = hp.flatten()[hi].item()
             optimizer.step()
             scheduler.step()
             if n == 1:
                 after = p.flatten()[index].item()
                 if before == after or p.grad.flatten()[index] == 0:
                     raise RuntimeError("Real backbone failed to update")
+                if args.objective in MATCHED:
+                    head_after = hp.flatten()[hi].item()
+                    if head_before == head_after:
+                        raise RuntimeError("Value head failed to update")
+                    write_json(
+                        metrics / "head_update.json",
+                        dict(
+                            before=head_before,
+                            after=head_after,
+                            clipped_gradient=hp.grad.flatten()[hi].item(),
+                            batch_preclip_gradient_norm=grad.item(),
+                        ),
+                    )
                 write_json(
                     metrics / "encoder_update.json",
                     {
@@ -557,7 +641,9 @@ def fit_locked(args):
         "contract": dict(contract, fitted_groups=sorted(fitted)),
         "roots": counts["roots"],
         "comparisons": counts["comparisons"],
-        "paired_loss_comparisons": counts["comparisons"] if args.objective == "paired" else 0,
+        "paired_loss_comparisons": counts["comparisons"]
+        if contract["pair_weight"] and contract.get("pair_stage_mass", {}).get("kappa", 1)
+        else 0,
         "demo_steps": counts["demo_steps"],
         "known_evidence_actions": counts["known_evidence_actions"],
         "measured_quality_actions": counts["measured_quality_actions"],
@@ -600,7 +686,9 @@ def fit_locked(args):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--objective", choices=["evidence", "direct", "paired"], required=True)
+    p.add_argument(
+        "--objective", choices=["evidence", "direct", "paired", *sorted(MATCHED)], required=True
+    )
     p.add_argument("--data", type=Path, nargs="+", required=True)
     p.add_argument(
         "--evidence-order-map",
@@ -618,6 +706,10 @@ if __name__ == "__main__":
         "--backbone", type=Path, default=Path("/cra/milai-experiments/v13-qrag/staging/gte/base")
     )
     p.add_argument("--initialize", type=Path)
+    p.add_argument(
+        "--fresh-value-heads", action="store_true",
+        help="Load the parent encoder and retain newly initialized control heads",
+    )
     p.add_argument("--probe", type=int, default=0, help="Explicitly diagnostic limited roots")
     p.add_argument("--epochs", type=int)
     p.add_argument("--seed", type=int, default=11)
@@ -631,4 +723,8 @@ if __name__ == "__main__":
     )
     scale.add_argument("--warm-packs", type=Path, help="Legacy median future-cost normalization")
     p.add_argument("--save-every", type=int, default=256)
-    fit(p.parse_args())
+    p.add_argument("--utility-lambda", type=float, default=0.05)
+    args = p.parse_args()
+    if not math.isfinite(args.utility_lambda) or args.utility_lambda < 0:
+        p.error("Expected finite nonnegative utility penalty")
+    fit(args)

@@ -16,10 +16,9 @@ from torch.utils.checkpoint import checkpoint
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 from milai_lab.methods.control_numeric import (
-    ACTION_FIELDS,
     ACTION_WIDTH,
-    MATERIAL_UNIT,
     numeric_rows,
+    preflight_tokens,
 )
 from milai_lab.methods.control_observation import control_input
 from milai_lab.methods.control_state_text import control_sequences
@@ -44,6 +43,7 @@ class PretrainedControl(nn.Module):
         self.cost_scale = cost_scale
         self.limit = limit
         self.object_batch = object_batch
+        self.encoder_batch_tokens = 2 * limit
         self.history = history
         self.tokenizer = AutoTokenizer.from_pretrained(str(self.backbone), local_files_only=True)
         self.reranker = AutoModelForSequenceClassification.from_pretrained(
@@ -60,7 +60,8 @@ class PretrainedControl(nn.Module):
             for _ in range(4)
         )
         self.counters: Counter[str] = Counter()
-        self.counters.update(input_tokens=0, padded_tokens=0, forwards=0, forward_gpu_ms=0.0)
+        self.counters.update(input_tokens=0, padded_tokens=0, forwards=0, forward_gpu_ms=0.0,
+                             scored_read_objects=0)
         self.to(device)
 
     @property
@@ -98,7 +99,7 @@ class PretrainedControl(nn.Module):
                 longest = len(sequences[i])
                 while end_index < min(len(sequences), i + self.object_batch):
                     next_longest = max(longest, len(sequences[end_index]))
-                    if next_longest * (end_index - i + 1) > 2 * self.limit:
+                    if next_longest * (end_index - i + 1) > self.encoder_batch_tokens:
                         break
                     end_index += 1
                     longest = next_longest
@@ -137,16 +138,10 @@ class PretrainedControl(nn.Module):
         if not utility_lambda:
             return quality
         _, features = numeric_rows(online)
-        i = ACTION_FIELDS.index("incremental_tokens")
-        exact = ACTION_FIELDS.index("cost_exact")
-        immediate = []
-        for row, action in zip(features, online["actions"], strict=True):
-            if action["kind"] == "HANDOFF":
-                immediate.append(0.0)
-            elif row[i + len(ACTION_FIELDS)] and row[exact]:
-                immediate.append(row[i] * MATERIAL_UNIT / self.cost_scale)
-            else:
-                raise ValueError("Cost-aware policy requires exact Host READ preflight")
+        immediate = [
+            preflight_tokens(action, row) / self.cost_scale
+            for row, action in zip(features, online["actions"], strict=True)
+        ]
         return quality - utility_lambda * (future + future.new_tensor(immediate)[:, None])
 
     def save(self, directory: Path, *, completion=None):
@@ -175,13 +170,20 @@ class PretrainedControl(nn.Module):
             pending.rename(directory)
 
     @classmethod
-    def load(cls, directory: Path, *, device: str):
+    def load(cls, directory: Path, *, device: str, fresh_value_heads: bool = False):
         config = json.loads((directory / "controller.json").read_text())
         config.setdefault("history", False)
         model = cls(**config, device=device)
+        # Preserve the constructor initialization without consuming any further training RNG.
+        initial_heads = (
+            {k: v.detach().clone() for k, v in model.heads.state_dict().items()}
+            if fresh_value_heads else None
+        )
         model.load_state_dict(
             torch.load(directory / "control.pt", map_location="cpu", weights_only=True, mmap=True)
         )
+        if initial_heads is not None:
+            model.heads.load_state_dict(initial_heads)
         return model.eval()
 
 
@@ -193,6 +195,9 @@ class PretrainedPolicy:
 
     @torch.inference_mode()
     def choose(self, state: MemoryControlState, actions: list[MemoryAction]) -> str:
+        self.model.counters["scored_read_objects"] += len({
+            a.parameters["index"] for a in actions if a.kind == "READ"
+        })
         values = self.model.net_values(control_input(state, actions), self.utility_lambda)
         return actions[values.mean(dim=1).argmax().item()].id
 
@@ -227,6 +232,7 @@ class NativeRelevancePolicy:
         if not seen:
             return next(a.id for a in actions if a.kind == "HANDOFF")
         options = list(seen.values())
+        self.model.counters["scored_read_objects"] += len(options)
         question = obs["task"]["request"]
         logits = []
         with torch.autocast(

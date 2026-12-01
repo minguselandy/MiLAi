@@ -168,6 +168,40 @@ def window_records(path):
     return [json.loads(line) for line in (lines[:-1] if partial else lines)], partial
 
 
+def costs_by_purpose(root, runs, totals):
+    """Partition already reconciled charges by their registered producer and data role."""
+    grouped = {}
+    for row in runs:
+        folder = root / row["path"]
+        if row["kind"] == "readout":
+            purpose = "readout/" + (row.get("scope") or "unclassified")
+        elif (folder / "round.json").is_file():
+            config = read_json(folder / "round.json")
+            training = config.get("continuation_mode") == "full_episode" and config.get(
+                "dataset_run"
+            )
+            purpose = "collection/training_feedback" if training else "collection/unclassified"
+        elif (folder / "registration.json").is_file():
+            role = read_json(folder / "registration.json").get("role")
+            purpose = "collection/" + (role or "unclassified")
+        elif (folder / "run.json").is_file():
+            config = read_json(folder / "run.json")
+            qr = (
+                config.get("batch_unit") == "clean native task trajectories"
+                and "td_lambda" in config
+            )
+            purpose = "collection/online_QR" if qr else "collection/unclassified"
+        else:
+            purpose = "collection/unclassified"
+        counts = grouped.setdefault(purpose, Counter())
+        counts["producer_directories"] += 1
+        counts.update({name: row[name] for name in totals if name in row})
+    for name, value in totals.items():
+        if sum(counts[name] for counts in grouped.values()) != value:
+            raise ValueError(f"Reader cost categories do not sum to the complete ledger for {name}")
+    return grouped
+
+
 def aggregate(root):
     slots = set()
     response_ids = set()
@@ -253,11 +287,18 @@ def aggregate(root):
         grand.update(counts)
         runs.append(dict(path=str(directory.relative_to(root)), kind=kind, scope=detail, **counts))
 
+    training_snapshot = {}
+    if (root / "weights/round-models").is_dir():
+        from report_memory_control_v13_training_resources import training_resource_inventory
+
+        training_snapshot["controller_training_resources"] = training_resource_inventory(root)
     return dict(
         snapshot_utc=datetime.now(UTC).isoformat(),
         root=str(root),
         runs=runs,
         totals=grand,
+        by_purpose=costs_by_purpose(root, runs, grand),
+        **training_snapshot,
         reconciled_observed_requests=(
             grand["settled_new_requests"]
             if not any(

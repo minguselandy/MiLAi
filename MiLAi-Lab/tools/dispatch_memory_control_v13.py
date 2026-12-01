@@ -141,14 +141,21 @@ def measured_overhead(runs, reg):
     }
 
 
-def dispatch(args, *, evaluator=evaluate_window, dataset_factory=MemoryControlDataset):
+def dispatch(
+    args,
+    *,
+    evaluator=evaluate_window,
+    dataset_factory=MemoryControlDataset,
+    expected_role="confirm_fresh",
+):
     pop_path = args.registration / "population.json"
     pop = json.loads(pop_path.read_text())
     reg = json.loads((args.registration / "registration.json").read_text())
     order = json.loads((args.registration / "dispatch-schedule.json").read_text())
     contract = pop.get("v13_dispatch")
     if (
-        pop.get("v13_role") != "confirm_fresh"
+        pop.get("v13_role") != expected_role
+        or (expected_role in {"curve", "tune", "calibration"} and pop.get("role") != "dev")
         or not contract
         or contract != reg.get("dispatch")
         or order != schedule(contract, len(pop["tasks"]))
@@ -165,6 +172,11 @@ def dispatch(args, *, evaluator=evaluate_window, dataset_factory=MemoryControlDa
         "registered_order": order,
         "max_reader_calls": reg["max_reader_calls"],
     }
+    per_arm = reg.get("max_reader_calls_per_arm")
+    if per_arm is not None:
+        if set(per_arm) != set(arms) or any(type(n) is not int or n < 0 for n in per_arm.values()):
+            raise ValueError("Per-arm Reader allowances differ from the registered arms")
+        protocol["max_reader_calls_per_arm"] = per_arm
     with (runs / ".dispatch-owner.lock").open("a") as writer:
         fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
         frozen = runs / "dispatch-protocol.json"
@@ -189,6 +201,7 @@ def dispatch(args, *, evaluator=evaluate_window, dataset_factory=MemoryControlDa
         # Window receipts outlive the shared cursor and can settle a lost final append.
         closed = {}
         charged = unknown = 0
+        reserved_by_arm = Counter()
         for name, dirname in reg["run_directories"].items():
             out = runs / dirname
             if not out.is_dir():
@@ -207,6 +220,9 @@ def dispatch(args, *, evaluator=evaluate_window, dataset_factory=MemoryControlDa
                     raise ValueError("Unregistered evaluation window in the fresh run directory")
                 charged += row["reader_requests_this_invocation"]
                 unknown += row.get("reader_charge_unknown_records", 0)
+                reserved_by_arm[name] += row["reader_requests_this_invocation"] + row.get(
+                    "reader_charge_unknown_records", 0
+                )
                 if row.get("window_complete"):
                     if slot in closed:
                         raise ValueError("A registered window was finalized twice")
@@ -242,6 +258,10 @@ def dispatch(args, *, evaluator=evaluate_window, dataset_factory=MemoryControlDa
                         },
                     )
                 remaining = reg["max_reader_calls"] - charged - unknown
+                if per_arm is not None:
+                    remaining = min(
+                        remaining, per_arm[entry["arm"]] - reserved_by_arm[entry["arm"]]
+                    )
                 if remaining < 0:
                     raise ValueError("Previous known or unconfirmed reservations exceed the cap")
                 receipt = evaluator(
@@ -260,6 +280,14 @@ def dispatch(args, *, evaluator=evaluate_window, dataset_factory=MemoryControlDa
                 if not recovered:
                     charged += receipt["reader_requests_this_invocation"]
                     unknown += receipt.get("reader_charge_unknown_records", 0)
+                    reserved_by_arm[entry["arm"]] += receipt[
+                        "reader_requests_this_invocation"
+                    ] + receipt.get("reader_charge_unknown_records", 0)
+                    if (
+                        per_arm is not None
+                        and reserved_by_arm[entry["arm"]] > per_arm[entry["arm"]]
+                    ):
+                        raise ValueError("Per-arm Reader allowance exceeded")
                 if not receipt.get("window_complete"):
                     raise RuntimeError(
                         "Fixed window incomplete; its native packets remain resumable"
@@ -289,6 +317,8 @@ def dispatch(args, *, evaluator=evaluate_window, dataset_factory=MemoryControlDa
             "windows_advanced": advanced,
             "invocation_wall_seconds": time.perf_counter() - start,
         }
+        if per_arm is not None:
+            result["known_or_uncertain_reservations_per_arm"] = dict(reserved_by_arm)
         result["overheads"] = measured_overhead(runs, reg)
         durable_json(runs / "dispatch-summary.json", result)
         return result

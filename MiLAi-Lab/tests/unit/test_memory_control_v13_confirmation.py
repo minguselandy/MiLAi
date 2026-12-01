@@ -305,6 +305,35 @@ def test_actual_cost_weights_the_registered_workload(native_fixture):
     assert stats["equal_source_weighted_savings_sensitivity"] == pytest.approx(1 / 6)
 
 
+def test_registered_reader_input_averages_fits_and_preserves_missing_metering(native_fixture):
+    tool, _, _, _ = native_fixture
+
+    def deployment(total, calls=2):
+        return dict(
+            registered_tasks=3,
+            actual_reader_calls=calls,
+            reader_charge_lower_bound_only=False,
+            resources={"reader_input_tokens": {"n": calls, "total": total}},
+        )
+
+    policy = [deployment(20), deployment(30), deployment(40)]
+    baseline = [deployment(40)]
+    result = tool.workload_reader_input(policy, baseline, 3)
+    assert result["policy_input_tokens_by_fit"] == [20, 30, 40]
+    assert result["savings"] == pytest.approx(0.25)
+    assert tool.workload_reader_input([deployment(None, calls=0)], baseline, 3)["savings"] == 1
+    assert (
+        tool.workload_reader_input(policy, [dict(baseline[0], actual_reader_calls=3)], 3)["savings"]
+        is None
+    )
+    assert (
+        tool.workload_reader_input(
+            policy, [dict(baseline[0], reader_charge_lower_bound_only=True)], 3
+        )["savings"]
+        is None
+    )
+
+
 def test_restart_preserves_scored_and_does_not_reissue_unknown_dispatch(tmp_path):
     from milai_lab.runners.memory_control_episode import _prepare_episode_batch
 
@@ -534,3 +563,216 @@ def test_power_rejects_wrong_role_before_opening_packets(tmp_path, monkeypatch, 
     )
     with pytest.raises(ValueError, match="natural TUNE"):
         planning.power_dev_records(tmp_path, {"role": "dev", "v13_role": "tune"})
+
+
+def test_power_residuals_center_on_the_proposed_group_sizes():
+    import numpy as np
+
+    from milai_lab.runners.memory_control_confirmation import _transported_group_centers
+
+    # With oversized target groups, only the largest measured group is a nearest donor.
+    values = np.repeat(
+        np.array([[0.0, 10.0, 20.0], [2.0, 24.0, 20.0], [8.0, 31.0, 20.0]])[:, None, :], 3, axis=1
+    )
+    sizes, target = np.array([1, 2, 4]), np.array([10, 20])
+    donors, (q, c), support = _transported_group_centers(
+        values, sizes, target, paired_source=False, donor_strategy="nearest_size"
+    )
+    assert all(d.tolist() == [2] for d in donors)
+    assert q == 8 and c == 11 and support["distinct_donors"] == 1
+    assert support["groups_outside_observed_range"] == 2
+    assert support["expected_residual_using_raw_dev_center_points"] > 2
+    assert support["expected_centered_quality_residual_points"] == 0
+    _, centers, alternative = _transported_group_centers(
+        values, sizes, target, paired_source=False, donor_strategy="within_source"
+    )
+    assert centers == pytest.approx((10 / 3, 5 / 3))
+    assert alternative["distinct_donors"] == 3
+    assert alternative["expected_centered_quality_residual_points"] == pytest.approx(0)
+
+
+def test_registration_never_uses_single_donor_power_to_choose_a_small_budget(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    from confirm_memory_control_v13 import registration_power_projection
+
+    model = dict(
+        donor_transport={"single_donor_sources": ["personamem_v2"]},
+        source_groups_used={"personamem_v2": 2},
+        source_groups_available={"personamem_v2": 2},
+        quality_power_at_minimum_effect=1.0,
+        conservative_dev_design={"seed_quality_delta_points": [2.0] * 3},
+        scenarios=[{"joint_pass_probability": 1.0}],
+        cost_field="total_local_gpu_seconds",
+    )
+    out = registration_power_projection(model, True)
+    assert out["superiority_power_at_mde"] is None
+    assert out["joint_engineering_power_at_zero_quality_loss_20pct_true_savings"] is None
+    assert (
+        out["conditional_superiority_power_at_mde"]
+        == out["conditional_joint_engineering_power"]
+        == 1
+    )
+    supported = registration_power_projection(
+        dict(model, donor_transport={"single_donor_sources": []}), False
+    )
+    assert supported["superiority_power_at_mde"] == 1
+    assert supported["joint_engineering_power_at_zero_quality_loss_20pct_true_savings"] is None
+
+
+def test_tune_common_support_preserves_task_and_reader_roster_fields():
+    from milai_lab.runners.memory_control_confirmation import same_tune_allocation
+
+    roster = dict(
+        role="dev",
+        v13_role="tune",
+        seed=11,
+        material_budget=2048,
+        arms=[],
+        tasks=[dict(task_id=1, dataset="qasper", native_group="paper")],
+    )
+    mixed = dict(
+        roster,
+        arms=[dict(name="DQ"), dict(name="PQ-A")],
+        v13_dispatch=dict(
+            protocol="native_task_windows_balanced_order_v1",
+            base_arms=["PQ-A", "DQ"],
+            order_seed=3,
+            window_tasks=16,
+        ),
+    )
+    assert same_tune_allocation(roster, mixed)
+    assert not same_tune_allocation(roster, dict(mixed, tasks=[]))
+    assert not same_tune_allocation(roster, dict(mixed, seed=47))
+    assert not same_tune_allocation(roster, dict(mixed, role="confirm"))
+    assert not same_tune_allocation(roster, dict(mixed, arms=[dict(name="other")]))
+
+
+def test_r1_training_point_uses_whole_cohort_input_and_handles_partial_metering(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    from finalize_memory_control_v13_r1 import rank_training_points
+
+    first = dict(method="A", feedback=6000, quality_lower_points=29.0, reader_input_tokens=900)
+    next_point = dict(first, feedback=12000, quality_lower_points=28.0, reader_input_tokens=800)
+    lower = dict(first, feedback=24000, quality_lower_points=27.99, reader_input_tokens=300)
+    assert rank_training_points([first, next_point, lower], 1.0) == next_point
+    assert rank_training_points([first, dict(next_point, reader_input_tokens=None)], 1.0) == first
+    assert rank_training_points([dict(first, feedback=24000), first], 1.0) == first
+
+
+@pytest.mark.parametrize("feedback", [6000, 12000, 24000])
+def test_r1_fit_repeat_uses_the_selected_common_training_budget(tmp_path, monkeypatch, feedback):
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    import finalize_memory_control_v13_r1 as fin
+
+    scope = tmp_path / f"r1/final-{feedback}"
+    methods = ("DQ", "PQ-A")
+    families = {
+        m: dict(dev_runs=[str(tmp_path / m)], arms=[dict(name=m, utility_lambda=0.1)])
+        for m in (*methods, "B1")
+    }
+    fin.publish(
+        scope / "frozen-candidates.json",
+        dict(final="DQ", same_backbone="PQ-A", practical="B1", families=families),
+    )
+    fin.publish(
+        tmp_path / "rosters/tune-2048.json", dict(tasks=[dict(dataset="qasper", native_group="p")])
+    )
+    monkeypatch.setattr(fin, "evidence_fit", lambda root, initial, seed: root / f"s1-{seed}")
+    monkeypatch.setattr(fin, "validate_dev_family", lambda *a, **kw: {})
+    stages, arms = [], {}
+
+    def fit(_, *args):
+        assert "--frozen-data" in args and "--refit-only" in args
+        stages.append((args[args.index("--fit-seed") + 1], args[args.index("--until") + 1]))
+
+    def deploy(folder, roster, selected, seed):
+        arms.update(selected)
+        return {name: folder / name for name in selected}
+
+    monkeypatch.setattr(fin, "invoke", fit)
+    monkeypatch.setattr(fin, "dispatch_development", deploy)
+    fin.repeat_selected(
+        SimpleNamespace(root=tmp_path, point=feedback, repeat_task_cap=605, data=tmp_path), scope
+    )
+    assert stages == [(seed, n) for seed in (29, 47) for n in (6000, 12000, 24000) if n <= feedback]
+    for arm in arms.values():
+        method = arm["name"].split("-f")[0]
+        prefix = "" if feedback == 6000 else "r1-"
+        assert (
+            Path(arm["checkpoint"]).parent.name == f"{prefix}a11-f{arm['seed']}-{method}-{feedback}"
+        )
+        assert arm["utility_lambda"] == 0.1
+    assert len(arms) == 4
+
+
+def test_r1_transfers_rotate_budgets_and_levels_without_rebuying_anchor(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    import finalize_memory_control_v13_r1 as fin
+    import report_memory_control_v13_deployment as report
+    from milai_lab.scorers import memory_control_episode_metrics as metrics
+
+    scope = tmp_path / "r1/final-12000"
+    cohorts = {}
+    for b in (2048, 1024, 512):
+        cohorts[b] = dict(role="dev", v13_role="curve", material_budget=b, tasks=[{"task_id": 1}])
+        fin.publish(tmp_path / f"rosters/curve-{b}.json", cohorts[b])
+    arms = {
+        "PQ-A": dict(name="active-at-0.2", policy="pretrained_checkpoint", utility_lambda=0.2),
+        "B1": dict(name="rule-4", policy="B1", reads=4),
+    }
+    protocols = {tmp_path / m: dict(population=cohorts[2048], arm=arm) for m, arm in arms.items()}
+    families = {
+        m: dict(arms=[a], selection_basis={"run": str(tmp_path / m)}) for m, a in arms.items()
+    }
+    fin.publish(
+        scope / "frozen-candidates.json", dict(final="PQ-A", practical="B1", families=families)
+    )
+    calls = []
+
+    def dispatch(suite, roster, policies, seed):
+        paths = {name: suite / name for name in policies}
+        calls.append((roster["material_budget"], set(policies)))
+        for name, arm in policies.items():
+            protocols[paths[name]] = dict(population=roster, arm=arm)
+        return paths
+
+    def budget_metric(base, held, a, b, **kwargs):
+        assert base["population"]["material_budget"] == 2048 and held["population"][
+            "material_budget"
+        ] in (512, 1024)
+        assert base["arm"] == held["arm"]
+        return {"budget": held["population"]["material_budget"]}
+
+    def level_metric(base, held, a, b, **kwargs):
+        assert base["arm"] == arms["PQ-A"] and held["arm"] == dict(
+            base["arm"], precision=held["arm"]["precision"]
+        )
+        return {"precision": held["arm"]["precision"]}
+
+    monkeypatch.setattr(fin, "dispatch_development", dispatch)
+    monkeypatch.setattr(metrics, "input_result", lambda path: (protocols[path], {}))
+    monkeypatch.setattr(
+        metrics,
+        "select_dev_records",
+        lambda proto, packets, roster: (dict(proto, population=roster), packets),
+    )
+    monkeypatch.setattr(metrics, "paired_budget_response_metrics", budget_metric)
+    monkeypatch.setattr(metrics, "paired_level_response_metrics", level_metric)
+    monkeypatch.setattr(metrics, "cold_level_coverage", lambda *args: {"tasks_by_source": {}})
+    monkeypatch.setattr(report, "summarize_run", lambda path: {"path": str(path)})
+    monkeypatch.setattr(report, "paired_dev_contrast", lambda *_: {})
+    fin.transfers(SimpleNamespace(root=tmp_path), scope)
+    assert calls == [
+        (1024, {"rule-4", "active-at-0.2"}),
+        (512, {"rule-4", "active-at-0.2"}),
+        (2048, {"R2", "R3_only", "lowest_available", "highest_available"}),
+    ]
+    assert fin.json_file(scope / "transfer/design.json")["additional_reader_cap"] == 8
+    assert set(fin.json_file(scope / "transfer/results.json")["paired_fixed_levels"]) == {
+        "R3_only_minus_R2",
+        "highest_available_minus_lowest_available",
+    }

@@ -12,6 +12,16 @@ import sys
 from argparse import Namespace
 from pathlib import Path
 
+# Loss changes and data-acquisition changes have distinct method identities.
+OBJECTIVES = {
+    "DQ": "direct",
+    "PQ-U": "paired",
+    "PQ-A": "paired",
+    "TIE-U": "tie_uniform",
+    "NET-U": "net_uniform",
+}
+MECHANISM_POOL = {"DQ": "PQ-U", "PQ-U": "PQ-U", "PQ-A": "PQ-A", "TIE-U": "PQ-U", "NET-U": "PQ-U"}
+
 
 def json_file(path):
     return json.loads(path.read_text())
@@ -129,7 +139,7 @@ def collect(args, directory, calls, stage, mode, prior=None, sampler=None, share
         raise RuntimeError(f"Round closed with a different exposure at {directory}")
 
 
-def fit(args, name, data, parent, objective, scale):
+def fit(args, name, data, parent, objective, scale, *, fresh_value_heads=False):
     path = args.weights / name
     metrics = args.root / "fits" / name
     if (path / "run.json").exists():
@@ -137,6 +147,7 @@ def fit(args, name, data, parent, objective, scale):
         c = info["contract"]
         if (
             c["seed"] != args.fit_seed
+            or bool(c.get("fresh_value_heads")) != fresh_value_heads
             or c["supervision_mode"] != objective
             or c["parent"] != str(parent)
             or c["cost_scale"] != scale
@@ -144,6 +155,16 @@ def fit(args, name, data, parent, objective, scale):
             or c["probe"]
         ):
             raise RuntimeError(f"Prior fit does not match stage {name}")
+        if objective in {"tie_uniform", "net_uniform"} and (
+            c.get("utility_lambda") != args.recipe["utility_lambda"]
+            or c.get("pair_mask") != "observed_quality_future_and_immediate_cost"
+            or c.get("pair_weight") != 0.2
+            or "pair_stage_mass" not in c
+            or c["epochs"] != args.recipe["fit"]["epochs"]
+            or c["effective_batch"] != args.recipe["fit"]["effective_batch"]
+            or c["lr"] != args.recipe["fit"]["learning_rate"]
+        ):
+            raise ValueError(f"Saved matched fit has a different objective or exposure at {path}")
         if getattr(args, "cost_identity", None) is not None:
             from milai_lab.methods.control_cost_scale import require_same_host_cost_scale
 
@@ -167,6 +188,7 @@ def fit(args, name, data, parent, objective, scale):
         data / "packs",
         "--initialize",
         parent,
+        *(["--fresh-value-heads"] if fresh_value_heads else []),
         "--output",
         path,
         "--metrics",
@@ -177,6 +199,11 @@ def fit(args, name, data, parent, objective, scale):
             ["--cost-scale-report", args.cost_scale_report]
             if getattr(args, "cost_scale_report", None)
             else ["--warm-packs", args.warm / "packs"]
+        ),
+        *(
+            ["--utility-lambda", args.recipe["utility_lambda"]]
+            if objective in {"tie_uniform", "net_uniform"}
+            else []
         ),
         "--epochs",
         args.recipe["fit"]["epochs"],
@@ -506,6 +533,224 @@ def record_mechanism_comparison(args, tag, point):
     write_json(output, report)
 
 
+def dispatch_development(suite, population, arms, seed, *, device="cuda"):
+    """Execute, resume and account for one contemporaneous bounded development comparison."""
+    from dispatch_memory_control_v13 import dispatch, order_contract, schedule
+
+    if population.get("role") != "dev" or population.get("v13_role") not in {
+        "curve",
+        "tune",
+        "calibration",
+    }:
+        raise ValueError("Expected a registered development roster")
+    contract = order_contract(list(arms.values()), 16, seed)
+    reg = suite / "registration"
+    publish(
+        reg / "population.json",
+        dict(population, arms=list(arms.values()), v13_dispatch=contract),
+    )
+    publish(
+        reg / "registration.json",
+        dict(
+            dispatch=contract,
+            run_directories={m: m for m in arms},
+            max_reader_calls=len(arms) * len(population["tasks"]),
+            max_reader_calls_per_arm={m: len(population["tasks"]) for m in arms},
+        ),
+    )
+    publish(reg / "dispatch-schedule.json", schedule(contract, len(population["tasks"])))
+    result = dispatch(
+        Namespace(registration=reg, runs=suite / "dev", device=device, limit_windows=None),
+        expected_role=population["v13_role"],
+    )
+    if result["status"] != "COMPLETED":
+        raise RuntimeError("Selected development window is incomplete")
+    return {m: suite / "dev" / m for m in arms}
+
+
+def evaluate_selected_point(args, tag, selection, trained):
+    """Rotate the selected policies on common task blocks after all their fits close."""
+    from report_memory_control_v13_curves import export_cost_table
+    from report_memory_control_v13_curves import point as record_point
+    from report_memory_control_v13_deployment import paired_dev_contrast, summarize_run
+    from report_memory_control_v13_project_cost import aggregate
+
+    baselines = selection.get("evaluation_baselines", [])
+    if len(set(baselines)) != len(baselines) or not set(baselines) <= {"B1", "Frozen-GTE"}:
+        raise ValueError("Unknown or repeated contemporaneous practical control")
+    base = args.root / "r1"
+    suite = base / f"policy-{tag}-{args.until}"
+    population = json_file(args.curve)
+    arms = {}
+    for method, (actor, _, _) in trained.items():
+        arms[method] = dict(
+            name=method,
+            policy="pretrained_checkpoint",
+            checkpoint=str(actor),
+            environment="qrag_milai_v13",
+            observation_protocol=args.recipe["observation"],
+            utility_lambda=args.recipe["utility_lambda"],
+            seed=args.fit_seed,
+        )
+    previous = json_file(base / "dev150-results.json")["deployments"]
+    for name in baselines:
+        arms[name] = previous[name]["arm"]
+    if len(arms) == 1:
+        method, (actor, _, _) = next(iter(trained.items()))
+        label = f"r1-{tag}-{method}-{args.until}"
+        evaluate(args, label, actor)
+        paths = {method: args.root / "eval" / label}
+    else:
+        paths = dispatch_development(suite, population, arms, args.acquisition_seed)
+    rows = {m: summarize_run(path) for m, path in paths.items()}
+    for method, (_, rollouts, fits) in trained.items():
+        record_point(
+            Namespace(
+                evaluation=paths[method],
+                method=method,
+                calls=args.until,
+                qr=None,
+                rollouts=rollouts,
+                fits=fits,
+                acquisition_seed=args.acquisition_seed,
+                fit_seed=args.fit_seed,
+                output=base / "curve-points" / f"r1-{tag}-{method}-{args.until}.json",
+            )
+        )
+    suite.mkdir(parents=True, exist_ok=True)
+    records = [
+        json_file(base / "curve-points" / f"r1-{tag}-{method}-{args.until}.json")
+        for method in trained
+    ]
+    export_cost_table(suite, records, [rows[m] for m in baselines])
+    pairs = {
+        a + "_minus_" + b: paired_dev_contrast(rows[a], rows[b], 5000)
+        for i, a in enumerate(rows)
+        for b in list(rows)[:i]
+    }
+    from milai_lab.datasets.memory_control_report import write_json
+    from milai_lab.scorers.memory_control_episode_metrics import paired_comparison
+
+    prior = (
+        previous
+        if selection["from_feedback"] == 6000
+        else json_file(base / f"policy-{tag}-{selection['from_feedback']}" / "results.json")[
+            "deployments"
+        ]
+    )
+    changes = {}
+    for method in trained:
+        if prior[method]["arm"].get("seed") != rows[method]["arm"].get("seed"):
+            continue
+        change = paired_comparison(
+            [paths[method]],
+            Path(prior[method]["path"]),
+            dev_roster=population,
+            repeats=5000,
+            seed=20261125,
+        )
+        changes[method] = {
+            k: change[k]
+            for k in (
+                "quality_delta_points",
+                "quality_interval_95",
+                "reader_input_token_savings",
+                "token_savings_interval_95",
+                "source_strata",
+            )
+        }
+    write_json(suite / "project-reader-costs.json", aggregate(args.root))
+    write_json(
+        suite / "results.json",
+        dict(
+            deployments=rows,
+            contrasts=pairs,
+            selection=selection,
+            quality_and_tokens_since_previous_stage=changes,
+        ),
+    )
+
+
+def selected_policy_round(args, tag, scale):
+    """Advance only the declared methods, each on its own prior deployed continuation."""
+    selection = json_file(args.policy_selection)
+    points = args.recipe["feedback_checkpoints"]
+    stage = points.index(args.until) + 1
+    if stage < 2 or selection["from_feedback"] != points[stage - 2]:
+        raise ValueError("Select one actual post-mechanism feedback interval")
+    methods = selection["methods"]
+    if not methods or len(set(methods)) != len(methods) or not set(methods) <= OBJECTIVES.keys():
+        raise ValueError("Expected distinct outcome methods in the development selection")
+    base = args.root / "r1"
+    dev = json_file(base / "dev150-results.json")
+    tune = json_file(base / "tune605-results.json")
+    if (
+        not selection.get("reason")
+        or not set(methods) <= dev["deployments"].keys() & tune["deployments"].keys()
+    ):
+        raise ValueError("Bind selected methods to their measured natural development results")
+    acq = args.acquisition_seed
+    if not args.frozen_data and acq != args.fit_seed:
+        raise ValueError("An independent optimization repeat must use the frozen acquisition")
+    reference = f"a{acq}-f{acq}"
+    previous = points[stage - 2]
+    calls = args.until - previous
+    publish(base / f"selection-a{acq}-{args.until}.json", selection)
+    subset = getattr(args, "refit_method", None)
+    if subset:
+        if not args.frozen_data or not args.refit_only or not set(subset) <= set(methods):
+            raise ValueError("Frozen repeats must use a subset of the original policy methods")
+        methods = subset
+    trained = {}
+    for method in methods:
+        obj = OBJECTIVES[method]
+        original_pool = args.root / "collection" / f"a{acq}-{MECHANISM_POOL[method]}-{points[0]}"
+        rollouts = [args.warm, original_pool]
+        fits = [
+            args.s1.parent,
+            args.weights / f"{tag}-warm-{obj}",
+            args.weights / f"{tag}-{method}-{points[0]}",
+        ]
+        for old in points[1 : stage - 1]:
+            rollouts.append(base / "collection" / f"a{acq}-{method}-{old}")
+            fits.append(args.weights / f"r1-{tag}-{method}-{old}")
+        parent = fits[-1] / "checkpoint"
+        parent_info = json_file(fits[-1] / "run.json")
+        if (
+            not (parent / "control.pt").is_file()
+            or parent_info["status"] != "completed"
+            or not parent_info["reload_scores_equal"]
+            or parent_info["contract"]["supervision_mode"] != obj
+            or parent_info["contract"]["seed"] != args.fit_seed
+            or parent_info["contract"]["probe"]
+            or sum(exposure(folder) for folder in rollouts) != previous
+        ):
+            raise ValueError("Incomplete prior controller or cumulative feedback history")
+        # The seed-11 collection remains tied to the seed-11 behavior at every repeat fit.
+        prefix = "" if stage == 2 else "r1-"
+        behavior = args.weights / f"{prefix}{reference}-{method}-{previous}" / "checkpoint"
+        dataset = base / "collection" / f"a{acq}-{method}-{args.until}"
+        if args.frozen_data and not (dataset / "progress.json").is_file():
+            raise ValueError("Cannot collect new outcomes in a frozen-data re-fit")
+        if args.frozen_data and json_file(dataset / "progress.json").get("state") != "complete":
+            raise ValueError("Frozen policy data must already be closed")
+        structured = method == "PQ-A"
+        collect(
+            args,
+            dataset,
+            calls,
+            stage,
+            "structured" if structured else "uniform",
+            prior=behavior,
+            sampler=behavior if structured else None,
+        )
+        name = f"r1-{tag}-{method}-{args.until}"
+        actor = fit(args, name, dataset, parent, obj, scale)
+        trained[method] = (actor, [*rollouts, dataset], [*fits, actor.parent])
+    if not args.refit_only:
+        evaluate_selected_point(args, tag, selection, trained)
+
+
 def round_matrix(args):
     from report_memory_control_v13_curves import point as record_point
 
@@ -573,11 +818,15 @@ def round_matrix(args):
         )
     publish(args.root / "fits" / f"{tag}-cost-scale.json", registration)
     publish(args.root / "fits" / f"{tag}-recipe.json", args.recipe)
+    if getattr(args, "policy_selection", None):
+        selected_policy_round(args, tag, scale)
+        return
     selected = ("PQ-U", "PQ-A") if repeat else (args.refit_method or ("DQ", "PQ-U", "PQ-A"))
+    matched_ablation = bool({"TIE-U", "NET-U"}.intersection(selected))
     warm_models = {}
     prior = {}
     for method in selected:
-        objective = "direct" if method == "DQ" else "paired"
+        objective = OBJECTIVES[method]
         if objective not in warm_models:
             warm_models[objective] = fit(
                 args, f"{tag}-warm-{objective}", args.warm, args.s1, objective, scale
@@ -592,17 +841,35 @@ def round_matrix(args):
         if point > args.until:
             break
         pools = {}
-        needed = {"PQ-U" if method == "DQ" else method for method in prior}
+        needed = {MECHANISM_POOL[method] for method in prior}
         for method, mode in (("PQ-U", "uniform"), ("PQ-A", "structured")):
             if method not in needed:
                 continue
             data = args.root / "collection" / f"a{args.acquisition_seed}-{method}-{point}"
             if args.frozen_data:
+                if (
+                    matched_ablation
+                    and json_file(data / "progress.json").get("state") != "complete"
+                ):
+                    raise ValueError(f"Frozen pool is still open: {data}")
                 contract = json_file(data / "round.json")
                 if (
                     contract["sampler"] != mode
                     or contract["round"] != stage
                     or contract["seed"] != args.acquisition_seed
+                    or (
+                        stage == 1
+                        and matched_ablation
+                        and (
+                            contract["continuation_mode"] != "full_episode"
+                            or contract["continuation_policy_id"] != "pi0-fixedcontext-4"
+                            or contract["pool_seed"] != args.acquisition_seed * 100 + stage
+                            or contract["reader"] != warm_contract["reader"]
+                            or contract["dataset_run"] != warm_contract["dataset_run"]
+                            or contract["environment"] != args.recipe["environment"]
+                            or contract["observation"] != args.recipe["observation"]
+                        )
+                    )
                     or exposure(data) != calls
                 ):
                     raise ValueError(f"Incomplete or incompatible frozen source {data}")
@@ -623,16 +890,16 @@ def round_matrix(args):
             prior[method] = fit(
                 args,
                 name,
-                pools["PQ-U" if method == "DQ" else method],
+                pools[MECHANISM_POOL[method]],
                 prior[method],
-                "direct" if method == "DQ" else "paired",
+                OBJECTIVES[method],
                 scale,
             )
             if args.refit_only:
                 continue
             evaluate(args, name, prior[method])
             fits[method].append(prior[method].parent)
-            rollouts[method].append(pools["PQ-U" if method == "DQ" else method])
+            rollouts[method].append(pools[MECHANISM_POOL[method]])
             record_point(
                 Namespace(
                     evaluation=args.root / "eval" / name,
@@ -689,7 +956,7 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--refit-method",
-        choices=("DQ", "PQ-U", "PQ-A"),
+        choices=tuple(OBJECTIVES),
         action="append",
         help="Limit frozen-data repeat fitting to preselected methods",
     )
@@ -698,12 +965,29 @@ if __name__ == "__main__":
         action="store_true",
         help="Fit the frozen-data chain; defer readouts to selected registered arms",
     )
+    parser.add_argument(
+        "--policy-selection",
+        type=Path,
+        help="Advance one R1 12k/24k interval for methods selected on natural DEV",
+    )
     parser.add_argument("--until", type=int, required=True)
     args = parser.parse_args()
+    if args.policy_selection and (
+        args.acquisition_repeat
+        or (args.refit_method and not (args.frozen_data and args.refit_only))
+        or args.until <= 6000
+    ):
+        parser.error("Use the post-6k selection alone to name methods for one interval")
     if (args.refit_method or args.refit_only) and not args.frozen_data:
         parser.error("A partial method matrix requires immutable frozen acquisition data")
     if args.refit_method and len(set(args.refit_method)) != len(args.refit_method):
         parser.error("Specify each repeated method only once")
+    if (
+        not args.policy_selection
+        and args.until > 6000
+        and {"TIE-U", "NET-U"}.intersection(args.refit_method or ())
+    ):
+        parser.error("New objectives on the common frozen pool are registered through 6k")
     args.recipe = json_file(args.config)
     controls = [args.recipe["warm_feedback_calls"], *args.recipe["feedback_checkpoints"]]
     if (

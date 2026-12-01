@@ -11,6 +11,9 @@ from collections import Counter
 from pathlib import Path
 
 from report_memory_control_v13_feedback import billed_usage, record_billed_tokens
+from report_memory_control_v13_training_resources import (
+    training_resource_inventory as training_resource_inventory,
+)
 
 
 def read(path):
@@ -380,6 +383,54 @@ def read_curve_point(path):
     return row
 
 
+def check_dev_curve_lineage(rows, baselines, canonical):
+    """Check common native tasks and immutable training prefixes across R1 window schedules."""
+    if (canonical.get("role"), canonical.get("v13_role")) != ("dev", "curve"):
+        raise ValueError("Expected the registered natural development curve roster")
+    reference_reader = None
+    series = {}
+    for row in rows:
+        series.setdefault((row["method"], row["acquisition_seed"], row["fit_seed"]), []).append(row)
+    deployments = [(r["deployment"], r["cohort"]) for r in rows] + [(b, None) for b in baselines]
+    for deployment, saved in deployments:
+        proto = read(Path(deployment["path"]) / "protocol.json")
+        cohort = proto["population"]
+        if saved is not None and (saved != cohort or deployment["arm"] != proto["arm"]):
+            raise ValueError("Curve point and measured deployment disagree")
+        if cohort != canonical:
+            order = cohort.get("v13_dispatch") or {}
+            names = [a["name"] for a in cohort.get("arms", [])]
+            if (
+                order.get("protocol") != "native_task_windows_balanced_order_v1"
+                or sorted(names) != sorted(order.get("base_arms", []))
+                or len(names) != len(set(names))
+                or cohort != dict(canonical, arms=cohort["arms"], v13_dispatch=order)
+            ):
+                raise ValueError("Curve stages changed the native allocation")
+        if reference_reader is not None and proto["comparison"] != reference_reader:
+            raise ValueError("Curve stages changed the Reader, delivery or scorer")
+        reference_reader = proto["comparison"]
+        if deployment["arm"].get("deployment_scored_objects", 8) != 8:
+            raise ValueError("Candidate-transfer deployments belong in their own readout")
+    for chain in series.values():
+        previous = None
+        for row in sorted(chain, key=lambda r: r["usage"]["exposure"]):
+            if previous is not None:
+                for field in ("acquisition_paths", "fit_paths"):
+                    prior = previous[field]
+                    if row[field][: len(prior)] != prior:
+                        raise ValueError(
+                            "Acquisition or fitted prefix changed within a learning curve"
+                        )
+                ignore = {"name", "checkpoint", "feedback_calls"}
+                if previous["qr_path"] != row["qr_path"] or (
+                    {k: v for k, v in previous["deployment"]["arm"].items() if k not in ignore}
+                    != {k: v for k, v in row["deployment"]["arm"].items() if k not in ignore}
+                ):
+                    raise ValueError("Learning curve changed its deployed policy contract")
+            previous = row
+
+
 def plot(args):
     import matplotlib
 
@@ -395,7 +446,10 @@ def plot(args):
     if not cohorts:
         raise ValueError("Supply at least one measured checkpoint or deployable baseline")
     ref = cohorts[0]
-    if ref.get("v13_role") != "curve" or any(cohort != ref for cohort in cohorts):
+    if getattr(args, "common_dev_roster", None):
+        ref = read(args.common_dev_roster)
+        check_dev_curve_lineage(rows, baselines, ref)
+    elif ref.get("v13_role") != "curve" or any(cohort != ref for cohort in cohorts):
         raise ValueError(
             "All plotted checkpoints must share the same tasks, budgets and Reader seeds"
         )
@@ -533,6 +587,180 @@ def plot(args):
         plt.close(fig)
 
 
+def paired_tune_curve(args):
+    """Plot published full-TUNE contrasts with the observed training and deployment costs."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    root = args.root
+    base = root / "r1"
+    full = read(root / "rosters/tune-2048.json")
+    screen = read(root / "rosters/curve-2048.json")
+    screened = {(t["dataset"], t["native_group"]) for t in screen["tasks"]}
+    outside = [t for t in full["tasks"] if (t["dataset"], t["native_group"]) not in screened]
+    full_ids = {t["task_id"] for t in full["tasks"]}
+    excluded = full.get("predeclared_unevaluable_tasks", {})
+    eligible = {
+        (t["dataset"], t["native_group"])
+        for t in full["tasks"]
+        if str(t["task_id"]) not in excluded
+    }
+    groups = Counter(s for s, _ in eligible)
+    key = args.policy + "_minus_" + args.baseline
+    points, rows = [], []
+    for feedback in (6000, 12000, 24000):
+        if feedback > args.through:
+            break
+        if feedback == 6000:
+            path = base / "tune605-results.json"
+            measured = read(path)
+            pair = measured["contrasts"][key]
+        else:
+            suite = base / f"policy-a11-f11-{feedback}"
+            path = suite / "tune-extension/results.json"
+            measured = read(path)
+            pair = measured["comparisons"][key]
+            first = read(suite / "results.json")["deployments"]
+        if pair["independent_groups"] != groups:
+            raise ValueError("Paired contrast uses a different TUNE group allocation")
+        row = dict(
+            feedback=feedback,
+            policy=args.policy,
+            baseline=args.baseline,
+            tasks=len(full["tasks"]),
+            native_groups=sum(groups.values()),
+            result=str(path),
+        )
+        quality, inputs = [], []
+        for side, method in (("policy", args.policy), ("baseline", args.baseline)):
+            name = method if feedback == 6000 else f"r1-a11-f11-{method}-{feedback}"
+            point = read(base / "curve-points" / f"{name}.json")
+            if (
+                point["usage"]["exposure"] != feedback
+                or point["method"] != method
+                or (point["fit_seed"], point["acquisition_seed"]) != (11, 11)
+            ):
+                raise ValueError("Incorrect feedback point for full TUNE curve")
+            points.append(point)
+            if feedback == 6000:
+                dep = measured["deployments"][method]
+                token = dep["resources"]["reader_input_tokens"]
+                windows = [(dep["path"], full["tasks"])]
+            else:
+                dep = measured["pooled_native"][method]
+                token = dep["reader_input"]
+                windows = [
+                    (first[method]["path"], screen["tasks"]),
+                    (measured["outside_deployments"][method]["path"], outside),
+                ]
+            window_ids = [t["task_id"] for _, tasks in windows for t in tasks]
+            if len(window_ids) != len(full_ids) or set(window_ids) != full_ids:
+                raise ValueError("Incomplete TUNE task coverage")
+            reader = read(Path(point["deployment"]["path"]) / "protocol.json")["comparison"]
+            for directory, tasks in windows:
+                proto = read(Path(directory) / "protocol.json")
+                if (
+                    proto["arm"] != point["deployment"]["arm"]
+                    or proto["population"]["tasks"] != tasks
+                    or proto["population"].get("v13_role") not in {"curve", "tune"}
+                    or any(
+                        proto["population"].get(k) != full.get(k)
+                        for k in (
+                            "role",
+                            "seed",
+                            "dataset_run_id",
+                            "material_budget",
+                            "primary_quality",
+                            "terminal_quality_failures",
+                        )
+                    )
+                    or proto["comparison"] != reader
+                    or read(Path(directory) / "run.json")["status"] != "COMPLETED"
+                ):
+                    raise ValueError("TUNE curve changed policy, task blocks or Reader protocol")
+            bounds = dep["macro_range_points"]
+            quality.append(bounds)
+            inputs.append(token)
+            row.update(
+                {
+                    side + "_macro_lower": bounds[0],
+                    side + "_macro_upper": bounds[1],
+                    side + "_reader_input_tokens": token["total"],
+                    side + "_reader_metered_tasks": token["n"],
+                    side + "_billed_training_calls": point["usage"]["billed_reader_calls"],
+                }
+            )
+        if all(b[0] == b[1] for b in quality) and not math.isclose(
+            quality[0][0] - quality[1][0], pair["quality_delta_points"], abs_tol=1e-8
+        ):
+            raise ValueError("Paired contrast differs from the complete native macro means")
+        row["workload_input_saved_pct"] = (
+            100 * (1 - inputs[0]["total"] / inputs[1]["total"])
+            if all(t["n"] == len(full["tasks"]) for t in inputs) and inputs[1]["total"] > 0
+            else None
+        )
+        strata = list(pair["source_strata"].values())
+        if pair["reader_input_token_savings"] is not None:
+            expected = 1 - sum(v["policy_input_tokens"] for v in strata) / sum(
+                v["baseline_input_tokens"] for v in strata
+            )
+            if not math.isclose(expected, pair["reader_input_token_savings"], abs_tol=1e-8):
+                raise ValueError("Token contrast differs from the equal-source estimator")
+        for axis, field, interval, scale in (
+            ("quality", "quality_delta_points", "quality_interval_95", 1),
+            (
+                "equal_source_input_saved_pct",
+                "reader_input_token_savings",
+                "token_savings_interval_95",
+                100,
+            ),
+        ):
+            for suffix, value in zip(
+                ("", "_low", "_high"), (pair[field], *(pair[interval] or (None, None))), strict=True
+            ):
+                row[axis + suffix] = None if value is None else scale * value
+        rows.append(row)
+    check_dev_curve_lineage(points, [], screen)
+    args.output.mkdir(parents=True, exist_ok=True)
+    with (args.output / "tune-paired.csv").open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+    fig, axes = plt.subplots(1, 2, figsize=(9.2, 3.5), layout="constrained")
+    x = [r["feedback"] for r in rows]
+    for ax, field, label, color in zip(
+        axes,
+        ("quality", "equal_source_input_saved_pct"),
+        ("Native macro quality difference (points)", "Equal-source Reader input saved (%)"),
+        ("#235a83", "#247152"),
+        strict=True,
+    ):
+        ax.axhline(0, color="#707070", linewidth=0.8)
+        ax.plot(x, [r[field] for r in rows], marker="o", color=color)
+        for r in rows:
+            if r[field + "_low"] is not None and r[field + "_high"] is not None:
+                ax.vlines(r["feedback"], r[field + "_low"], r[field + "_high"], color=color)
+                ax.plot(
+                    [r["feedback"]] * 2, [r[field + "_low"], r[field + "_high"]], "_", color=color
+                )
+        ax.set_xticks(x, [f"{v // 1000}k" for v in x])
+        ax.set_xlabel("Training feedback exposures per method")
+        ax.set_ylabel(label)
+        ax.margins(x=0.12, y=0.13)
+        ax.grid(axis="y", color="#dedede", linewidth=0.55)
+    fig.suptitle(
+        f"{args.policy} versus {args.baseline} on TUNE{len(full['tasks'])}"
+        f"  ·  {sum(groups.values())} native groups  ·  paired 95% intervals",
+        fontsize=12,
+    )
+    fig.savefig(args.output / "tune-paired.pdf")
+    fig.savefig(args.output / "tune-paired.png", dpi=160)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -552,11 +780,26 @@ if __name__ == "__main__":
     drawing.add_argument(
         "--baselines", type=Path, help="Measured deployment report on the same natural DEV tasks"
     )
+    drawing.add_argument(
+        "--common-dev-roster",
+        type=Path,
+        help="Match scheduled DEV windows and verify each acquisition and fit prefix",
+    )
     drawing.add_argument("--output", type=Path, required=True)
+    tune = sub.add_parser(
+        "paired-tune", help="Plot complete TUNE development contrasts at measured feedback budgets"
+    )
+    tune.add_argument("--root", type=Path, required=True)
+    tune.add_argument("--through", type=int, choices=(6000, 12000, 24000), required=True)
+    tune.add_argument("--policy", required=True)
+    tune.add_argument("--baseline", required=True)
+    tune.add_argument("--output", type=Path, required=True)
     opts = p.parse_args()
     if opts.cmd == "point":
         if not opts.qr and not opts.fits:
             p.error("A value-learning checkpoint must identify all constituent fits")
         point(opts)
+    elif opts.cmd == "paired-tune":
+        paired_tune_curve(opts)
     else:
         plot(opts)

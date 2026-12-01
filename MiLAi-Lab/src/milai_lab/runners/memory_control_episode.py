@@ -282,13 +282,15 @@ class PolicyMenu:
         elif self.precision == "R3_only":
             options = [a for a in actions if a.kind != "READ"
                        or a.parameters.get("expand_context")]
-        elif self.precision == "R3":
-            expandable = {
+        elif self.precision in {"R3", "lowest_available", "highest_available"}:
+            expanded = self.precision != "lowest_available"
+            preferred = {
                 a.parameters.get("index") for a in actions
-                if a.kind == "READ" and a.parameters.get("expand_context")
+                if a.kind == "READ" and bool(a.parameters.get("expand_context")) == expanded
             }
-            options = [a for a in actions if a.kind != "READ" or a.parameters.get("expand_context")
-                       or a.parameters.get("index") not in expandable]
+            options = [a for a in actions if a.kind != "READ"
+                       or bool(a.parameters.get("expand_context")) == expanded
+                       or a.parameters.get("index") not in preferred]
         if self.read_limit is not None:
             # A weakly supervised model ranks only available reads under the public stop rule.
             options = [a for a in options if a.kind == "READ"]
@@ -358,6 +360,11 @@ def make_policy(
             )
             return policy_menu, pretrained
         pretrained = PretrainedControl.load(Path(arm["checkpoint"]), device=device)
+        if "encoder_batch_tokens" in arm:
+            token_limit = arm["encoder_batch_tokens"]
+            if type(token_limit) is not int or token_limit < pretrained.limit:
+                raise ValueError("Encoder batch token budget must accommodate a full sequence")
+            pretrained.encoder_batch_tokens = token_limit
         policy = PretrainedPolicy(pretrained, arm["utility_lambda"])
         return PolicyMenu(policy, precision=arm.get("precision", "learned")), pretrained
     if name == "qrag_milai":
@@ -408,16 +415,24 @@ def start_cold(
     use_memory: bool = True,
     pool: CorpusPool | None = None,
     v13: bool = False,
+    scored_objects: int = 8,
 ) -> tuple[CorpusExecution, dict[str, float]]:
+    if (
+        type(scored_objects) is not int
+        or not 1 <= scored_objects <= 32
+        or (not v13 and scored_objects != 8)
+    ):
+        raise ValueError("Invalid V13 scored-object count for this deployment")
     started = time.perf_counter()
     if pool is None or not use_memory:
         pool = CorpusPool(db, task["root_id"], load_sources=use_memory)
     focus = (
         pool.rank(task["query"], 32 if v13 else dataset.config["states"]["candidate_limit"])
-        if use_memory else []
+        if use_memory
+        else []
     )
     indexed = time.perf_counter()
-    execution = dataset.start_task(db, task, pool, focus[:8] if v13 else focus, budget)
+    execution = dataset.start_task(db, task, pool, focus[:scored_objects] if v13 else focus, budget)
     if v13:
         execution.state.action_history = []
     return execution, {
@@ -441,7 +456,8 @@ def episode_before_reader(
     started, cpu = time.perf_counter(), time.process_time()
     counters = dict(model.counters) if model else {}
     session, costs = start_cold(dataset, db, task, budget, use_memory=arm["policy"] != "B0",
-                                pool=pool, v13=arm.get("environment") == "qrag_milai_v13")
+                                pool=pool, v13=arm.get("environment") == "qrag_milai_v13",
+                                scored_objects=arm.get("deployment_scored_objects", 8))
     if arm["policy"] == "G":
         gold = task_annotation(db, task)
         if task["dataset"] == MUSIQUE:
@@ -471,6 +487,7 @@ def episode_before_reader(
         materialization_and_wire_wall_ms=(finished - end_control) * 1000,
         preflight_wall_ms=session.preflight_wall_ms,
         reader_material_tokens=packet.material_tokens,
+        **({"used_material_tokens": session.used_tokens} if v13 else {}),
         unique_source_chars=normalized.unique_source_chars,
         overlap_before_normalization=normalized.overlap_before_normalization,
         controller_wall_ms=sum(row["control_wall_seconds"] for row in trace["trace"]) * 1000,
@@ -483,6 +500,10 @@ def episode_before_reader(
         if "forward_gpu_ms" in counters:
             costs["controller_gpu_ms"] = (
                 model.counters["forward_gpu_ms"] - counters["forward_gpu_ms"]
+            )
+        if v13 and "scored_read_objects" in counters:
+            costs["scored_read_objects"] = (
+                model.counters["scored_read_objects"] - counters["scored_read_objects"]
             )
         costs["encoder_input_tokens"] = model.counters["input_tokens"] - counters["input_tokens"]
         costs["encoder_padded_tokens"] = (

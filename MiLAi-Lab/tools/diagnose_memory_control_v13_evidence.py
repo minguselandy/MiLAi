@@ -698,6 +698,10 @@ def overread_error_terms(measured, quality_delta, utility_delta, chooses_read):
     """Signed errors in utility units, conditional on an observed costly wrong READ."""
     if "utility" not in measured or measured["utility"] >= 0 or not chooses_read:
         return None
+    return signed_error_terms(measured, quality_delta, utility_delta)
+
+
+def signed_error_terms(measured, quality_delta, utility_delta):
     quality_error = quality_delta - measured["quality"]
     actual_penalty = measured["quality"] - measured["utility"]
     predicted_penalty = quality_delta - utility_delta
@@ -739,6 +743,69 @@ def summarize_sampling_signal(rows):
         "flagged_regret_sum": flagged_regret,
         "fraction_of_regret_flagged": flagged_regret / regret if regret else None,
     }
+
+
+def score_online_qr(args):
+    """Measure the deployed QR gap on the exposed fixed-pi0 two-action comparisons."""
+    import torch
+
+    from milai_lab.methods.qrag_dual_control import QragDualControl
+
+    if args.require_matched_continuation or args.utility_lambda is None:
+        raise ValueError("QR needs an explicit penalty and cross-policy diagnostic interpretation")
+    training = json.loads((args.checkpoint / "training.json").read_text())
+    if training["supervision_mode"] != "online_pqn_terminal":
+        raise ValueError("Expected an online QR actor")
+    registration = json.loads((args.output / "registration.json").read_text())
+    model = QragDualControl.load(args.checkpoint, device=args.device)
+    rows = []
+    with torch.inference_mode():
+        for path in sorted((args.output / "pairs").glob("*.json.gz")):
+            pack = read_gzip(path)
+            for index, before in enumerate(pack["states"]):
+                online, candidate = before["online"], pack["candidate"]
+                actual = native_deltas(
+                    before["labels"], candidate, args.utility_lambda, model.cost_scale
+                )
+                if "utility" not in actual:
+                    continue
+                ids = [a["id"] for a in online["actions"]]
+                read, stop = ids.index(candidate), ids.index("handoff")
+                halves, future, immediate = model.scores(online)
+                quality = halves.sum(-1)
+                net = quality - args.utility_lambda * (future + immediate)
+                qgap, ugap = float(quality[read] - quality[stop]), float(net[read] - net[stop])
+                choose = ugap > 0 or (ugap == 0 and read < stop)
+                truth = actual["utility"]
+                rows.append(
+                    dict(
+                        source=pack["dataset"],
+                        native_group=pack["native_group"],
+                        task_id=pack["task_id"],
+                        before_index=index,
+                        prefers_read=choose,
+                        native_net_gap=truth,
+                        finite_pair_regret=max(0.0, truth) - choose * truth,
+                        **signed_error_terms(actual, qgap, ugap),
+                    )
+                )
+    write_json(
+        args.result,
+        dict(
+            checkpoint=str(args.checkpoint),
+            cost_scale=model.cost_scale,
+            utility_lambda=args.utility_lambda,
+            measured_continuation=registration["continuation"],
+            matched_continuation=False,
+            scope="Previously exposed DEV, fixed continuation readout of an online QR actor",
+            all_before_signed_error=summarize_overreads(rows),
+            new_reader_calls=0,
+            overread_utility_error=summarize_overreads(
+                [r for r in rows if r["prefers_read"] and r["native_net_gap"] < 0]
+            ),
+            rows=rows,
+        ),
+    )
 
 
 def score(args):
@@ -827,6 +894,7 @@ def score(args):
                                         native_group=row["native_group"],
                                         task_id=row["task_id"],
                                         before_index=i,
+                                        **signed_error_terms(gains, quality_delta, delta),
                                         read_action=candidate,
                                         head_net_gaps=(values[read] - values[stop]).tolist(),
                                         native_net_gap=truth,
@@ -890,6 +958,8 @@ def score(args):
             device=str(model.device),
             new_reader_calls=0,
             pooled=summarize_sampling_signal(rows),
+            all_before_signed_error=summarize_overreads(rows),
+            development_exposure="previously exposed native groups",
             by_source={s: summarize_sampling_signal(signal[s]) for s in measures},
             rows=rows,
         )
@@ -912,6 +982,7 @@ if __name__ == "__main__":
         "--reuse-only", action="store_true", help="CPU replay with HTTP disabled"
     )
     score_p = sub.add_parser("score")
+    score_p.add_argument("--backend", choices=("gte", "qr"), default="gte")
     score_p.add_argument("--checkpoint", type=Path, required=True)
     score_p.add_argument("--device", default="cuda")
     score_p.add_argument("--utility-lambda", type=float, help="Add calibrated net-utility regret")
@@ -921,4 +992,7 @@ if __name__ == "__main__":
     if args.command == "collect":
         collect(args)
     else:
-        score(args)
+        if args.backend == "qr":
+            score_online_qr(args)
+        else:
+            score(args)

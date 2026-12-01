@@ -133,6 +133,31 @@ def confirmation_repeat_population(
     }
 
 
+def same_tune_allocation(left, right):
+    """Scheduling different arms on the same frozen TUNE rows keeps the native allocation."""
+    if any(not p or (p.get("role"), p.get("v13_role")) != ("dev", "tune") for p in (left, right)):
+        return False
+    if left == right:
+        return True
+    allocations = []
+    for population in (left, right):
+        allocation = dict(population)
+        arms = allocation.pop("arms", [])
+        schedule = allocation.pop("v13_dispatch", None)
+        if schedule is not None:
+            names = [arm["name"] for arm in arms]
+            if (
+                schedule.get("protocol") != "native_task_windows_balanced_order_v1"
+                or len(names) != len(set(names))
+                or sorted(names) != sorted(schedule.get("base_arms", []))
+            ):
+                return False
+        elif arms:
+            return False
+        allocations.append(allocation)
+    return allocations[0] == allocations[1]
+
+
 def full_tune_parent(roster: dict[str, Any] | None) -> dict[str, Any] | None:
     if roster is None:
         return None
@@ -169,10 +194,42 @@ def power_dev_records(
     if not original or original.get("v13_role") != "tune":
         raise ValueError("Projected confirmation power requires natural TUNE runs")
     parent = full_tune_parent(roster)
-    if original != roster and original != parent:
+    if not any(same_tune_allocation(original, p) for p in (roster, parent)):
         raise ValueError("A projected run must match the registered subset or its parent TUNE")
     protocol, episodes = input_result(path)
     return select_dev_records(protocol, episodes, roster)
+
+
+def _transported_group_centers(values, sizes, target, *, paired_source, donor_strategy):
+    """Center residuals on the expected donor mix of the proposed allocation."""
+    import numpy as np
+
+    if donor_strategy == "nearest_size":
+        donors = [np.flatnonzero(abs(sizes - n) == abs(sizes - n).min()) for n in target]
+    elif donor_strategy == "within_source":
+        donors = [np.arange(len(sizes)) for _ in target]
+    else:
+        raise ValueError("Unknown development donor strategy")
+    pooled = values.mean(axis=1)
+    transported = np.array([pooled[ix].mean(axis=0) for ix in donors])
+    q_weights = None if paired_source else target
+    quality_center = float(np.average(transported[:, 0], weights=q_weights))
+    cost_center = float(np.average(transported[:, 1] - transported[:, 2], weights=target))
+    dev_center = float(np.average(pooled[:, 0], weights=None if paired_source else sizes))
+    outside = (target < sizes.min()) | (target > sizes.max())
+    support = dict(
+        observed_size_range=[int(sizes.min()), int(sizes.max())],
+        target_size_range=[int(target.min()), int(target.max())],
+        target_groups=len(target), groups_outside_observed_range=int(outside.sum()),
+        target_tasks_outside_observed_range=int(target[outside].sum()),
+        available_groups=len(sizes), distinct_donors=len(np.unique(np.concatenate(donors))),
+        single_donor_target_groups=sum(len(ix) == 1 for ix in donors),
+        raw_dev_quality_center_points=dev_center, transported_quality_center_points=quality_center,
+        expected_residual_using_raw_dev_center_points=quality_center - dev_center,
+        expected_centered_quality_residual_points=float(np.average(
+            transported[:, 0] - quality_center, weights=q_weights)),
+    )
+    return donors, (quality_center, cost_center), support
 
 
 def plan_confirmation_power(
@@ -191,6 +248,7 @@ def plan_confirmation_power(
     savings_null: float = 0.0,
     total_workload_cost: bool = False,
     tune_subset: Path | dict[str, Any] | None = None,
+    donor_strategy: str = "nearest_size",
 ) -> dict[str, Any]:
     """Sample clustered DEV residuals into the candidate fresh source/group allocation."""
     import numpy as np
@@ -276,11 +334,13 @@ def plan_confirmation_power(
                     for source, values in profiles.items()}
     confirm_sizes = {source: np.array([g["tasks"] for g in capacity["selected_groups"][source]])
                      for source in SOURCES}
-    neighbors = {
-        source: [np.flatnonzero(abs(sizes - size) == abs(sizes - size).min())
-                 for size in confirm_sizes[source]]
-        for source, sizes in source_sizes.items()
-    }
+    neighbors, centers, support = {}, {}, {}
+    for source in SOURCES:
+        neighbors[source], centers[source], support[source] = _transported_group_centers(
+            arrays[source], source_sizes[source], confirm_sizes[source],
+            paired_source=source == MUSIQUE, donor_strategy=donor_strategy,
+        )
+    single_donor_sources = [source for source in SOURCES if support[source]["distinct_donors"] < 2]
     cost_mass = {s: float(confirm_sizes[s].sum()) if total_workload_cost else 1.0 for s in SOURCES}
     dev_points = np.zeros((len(seeds), 3))
     for source in SOURCES:
@@ -313,15 +373,12 @@ def plan_confirmation_power(
         reference = np.zeros(3)
         bootstrap = np.zeros((repeats, 3))
         for source in SOURCES:
-            sizes = source_sizes[source]
             values = arrays[source][:, seed_draw].mean(axis=1)
-            all_seeds = arrays[source].mean(axis=1)
             target = confirm_sizes[source]
             simulated = values[[rng.choice(indices) for indices in neighbors[source]]]
             q_weights = np.ones(len(target)) if source == MUSIQUE else target
-            raw_q_weights = np.ones(len(sizes)) if source == MUSIQUE else sizes
-            simulated[:, 0] -= np.average(all_seeds[:, 0], weights=raw_q_weights)
-            simulated[:, 1] -= np.average(all_seeds[:, 1] - all_seeds[:, 2], weights=sizes)
+            simulated[:, 0] -= centers[source][0]
+            simulated[:, 1] -= centers[source][1]
             reference += [np.average(simulated[:, 0], weights=q_weights),
                           cost_mass[source] * np.average(simulated[:, 1], weights=target),
                           cost_mass[source] * np.average(simulated[:, 2], weights=target)]
@@ -370,6 +427,12 @@ def plan_confirmation_power(
            if minimum_quality_effect is not None else {}),
         "capacity_registration": {
             k: capacity[k] for k in ("dataset_run_id", "seed", "target_tasks", "selected_groups")
+        },
+        "donor_transport": {
+            "strategy": donor_strategy,
+            "residual_center": "Expected source means under the target donor mix",
+            "by_source": support,
+            "single_donor_sources": single_donor_sources,
         },
         "source_groups_used": {source: len(rows) for source, rows in profiles.items()},
         "source_groups_available": {source: len(groups) for source, groups in by_group.items()},

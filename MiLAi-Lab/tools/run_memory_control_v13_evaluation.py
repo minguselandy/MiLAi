@@ -339,7 +339,10 @@ def transfer(args):
         and arm["policy"] in {"pretrained_checkpoint", "qrag_milai"}
         and arm.get("precision", "learned") == "learned"
     ):
-        conditions.extend((2048, level, dict(arm, precision=level)) for level in ("R2", "R3_only"))
+        levels = ["R2", "R3_only"]
+        if getattr(args, "common_object_levels", False):
+            levels.extend(["lowest_available", "highest_available"])
+        conditions.extend((2048, level, dict(arm, precision=level)) for level in levels)
     conditions.extend((budget, "frozen", arm) for budget in (1024, 512))
     results = {}
     for budget, level, policy in conditions:
@@ -407,6 +410,8 @@ if __name__ == "__main__":
     ev = sub.add_parser("evaluate")
     tr = sub.add_parser("transfer")
     tr.add_argument("--rosters", type=Path, required=True)
+    tr.add_argument("--common-object-levels", action="store_true",
+                    help="Also evaluate lowest/highest legal READ per object in separate windows")
     tr.add_argument(
         "--budgets-only",
         action="store_true",
