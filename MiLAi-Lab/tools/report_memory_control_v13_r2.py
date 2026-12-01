@@ -1053,6 +1053,18 @@ def frozen_development(root):
                 cp = out / "fits" / f"{method}-f{seed}" / "epoch-6"
                 contract = read(cp.parent / "run.json")["contract"]
                 semantics = "absolute_anchor" if method == "abs_s" else "signed_advantage"
+                settings = read(cp / "controller.json")
+                expected_parent = parent_checkpoint(root, seed)
+                parent_settings = read(expected_parent / "controller.json")
+                if (
+                    Path(contract["parent"]) != expected_parent
+                    or contract["target"]["parent"] != str(expected_parent)
+                    or settings["backbone"] != parent_settings["backbone"]
+                    or settings["cost_scale"] != 1912
+                    or settings["limit"] != 2048
+                    or settings["anchor_rule"] != "current_delivery"
+                ):
+                    raise ValueError("Frozen R2 lineage or deployable scale differs")
                 if (
                     Path(arm["checkpoint"]) != cp
                     or not ((cp / "control.pt").is_file() or (cp / "control.xor.json").is_file())
@@ -1064,7 +1076,7 @@ def frozen_development(root):
                     or contract["profile"]
                     or contract["no_set"]
                     or contract["quality_semantics"] != semantics
-                    or read(cp / "controller.json")["quality_semantics"] != semantics
+                    or settings["quality_semantics"] != semantics
                     or contract["target"]["schema"] != "compatible_pool_target.v1"
                     or contract["anchor_rule"] != "current_delivery"
                 ):
@@ -1089,6 +1101,7 @@ def frozen_development(root):
                         "total_updates",
                     )
                 }
+                recipe["backbone"] = str(Path(settings["backbone"]).resolve())
                 recipe["target"] = {k: v for k, v in contract["target"].items() if k != "parent"}
                 if identities.setdefault(method, recipe) != recipe:
                     raise ValueError("Fitting seeds changed the R2 method or TRAIN data")
