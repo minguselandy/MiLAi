@@ -517,7 +517,23 @@ def first_cycle_resources(root):
         ]
     if not epoch_roots["adv_x"] == epoch_roots["adv_s"] == epoch_roots["abs_s"]:
         raise ValueError("Matched seed11 arms have different actual root exposures")
+    from report_memory_control_v13_project_cost import aggregate
+
+    producers = {
+        out / stage / role for stage in acquisition for role in acquisition[stage]["roles"]
+    }
+    producers.update(
+        runs / p["name"] for p in read(runs.parent / "registration/population.json")["arms"]
+    )
+    billing = aggregate(out, include_paths=producers)
+    billing.pop("snapshot_utc")
+    if billing["reconciled_observed_requests"] is not None and (
+        billing["reconciled_observed_requests"] != total + natural["known_reader_calls"]
+    ):
+        raise ValueError("Distinct billing slots disagree with the fixed phase receipts")
+    publish(out / "first-cycle-billing.json", billing)
     summary = dict(
+        full_cycle_usage=billing["totals"],
         matched_training_order=True,
         matched_initial_relative_scores=True,
         acquisition=acquisition,

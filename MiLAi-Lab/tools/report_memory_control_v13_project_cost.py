@@ -214,7 +214,7 @@ def costs_by_purpose(root, runs, totals):
     return grouped
 
 
-def aggregate(root):
+def aggregate(root, *, include_paths=None):
     slots = set()
     response_ids = set()
     runs = []
@@ -232,6 +232,8 @@ def aggregate(root):
         counts["provider_response_ids"] += 1
 
     for directory, kind in sorted(sources(root)):
+        if include_paths is not None and directory not in include_paths:
+            continue
         counts = Counter()
         if kind in {"collection", "independent_repeat"}:
             receipts = directory / ("repeat-receipts" if kind=="independent_repeat" else "receipts")
