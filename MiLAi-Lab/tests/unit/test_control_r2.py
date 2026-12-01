@@ -134,3 +134,22 @@ def test_paired_workers_inherit_only_the_live_fit_lock(tmp_path):
             with pytest.raises(ValueError, match="Invalid inherited"):
                 with phase_unit(phase, "fit", inherited_fit_fd=unrelated.fileno()):
                     pytest.fail("Wrong file descriptor entered a fit window")
+
+
+def test_generic_phrase_index_and_original_span_diversity():
+    from types import SimpleNamespace
+
+    from milai_lab.methods.control_candidate_retrieval import diverse_prefix, phrase_index_text
+
+    text = phrase_index_text("Alex met Mei on 2020-05-12.")
+    assert "p_alex_met" in text.split() and "n_2020-05-12" in text.split()
+    pool = SimpleNamespace(
+        views={
+            8: SimpleNamespace(ranges=[(4, 0, 100)]),
+            7: SimpleNamespace(ranges=[(4, 5, 95)]),
+            5: SimpleNamespace(ranges=[(4, 100, 150)]),
+            3: SimpleNamespace(ranges=[(1, 0, 100)]),
+        }
+    )
+    assert diverse_prefix(pool, [8, 7, 5, 3], 3) == [8, 5, 3]
+    assert diverse_prefix(pool, [8, 7, 5, 3], 4) == [8, 5, 3, 7]
