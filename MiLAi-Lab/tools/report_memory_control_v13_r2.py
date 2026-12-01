@@ -604,6 +604,9 @@ def report_natural(root, cohort="curve", tag="primary"):
             ),
         )
     if tag == "primary":
+        from milai_lab.runners.control_r2_accounting import noise_support
+
+        noise_support(root)
         first_cycle_resources(root)
         for epoch in (2, 4, 6):
             publish(root / "r2" / f"mechanism-epoch-{epoch}.json", mechanism_contrasts(root, epoch))

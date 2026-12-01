@@ -203,3 +203,87 @@ def conditional_data_summary(root):
         summary[name] = sources
     publish(out / "conditional-data.json", summary)
     return summary
+
+
+def noise_support(root):
+    """Measure direction stability on independently repeated terminal outcomes."""
+    import statistics
+
+    from milai_lab.runners.control_r2_diagnostics import PENALTY, labels, measured
+
+    out = root / "r2"
+    summary = defaultdict(lambda: defaultdict(Counter))
+    changes = defaultdict(lambda: defaultdict(list))
+    repeated_groups = defaultdict(set)
+
+    def gains(folder, unit_id, stream):
+        result = []
+        for side in range(2):
+            path = folder / stream / f"{unit_id}-{side}.json.gz"
+            if not path.is_file():
+                return None
+            row = read_gzip(path)
+            result.append(
+                measured(labels(row), row["candidate_action_id"], row["anchor_action_id"], 1912)
+            )
+        return result
+
+    for stage in ("collect-pilot", "collect-main"):
+        for unit in read(out / stage / "complete.json")["units"]:
+            role, source = unit["role"], unit["source"]
+            folder = out / stage / role
+
+            primary = gains(folder, unit["unit_id"], "packs")
+            repeated = gains(folder, unit["unit_id"], "repeats")
+            if primary is None:
+                raise ValueError("Missing primary context in the closed roster")
+            counts = summary[role][source]
+            counts["units"] += 1
+            if repeated is not None:
+                counts["repeated_units"] += 1
+                repeated_groups[role, source].add(unit["native_group"])
+            for index, axis in enumerate(("quality", "net")):
+                values = [side[index] for side in primary]
+                if any(v is None for v in values):
+                    continue
+                reversal = values[0] * values[1] < 0
+                counts[axis + "_measured_units"] += 1
+                counts[axis + "_strict_reversals"] += reversal
+                counts[axis + "_local_positive"] += sum(v > 0 for v in values)
+                counts[axis + "_local_tied"] += sum(v == 0 for v in values)
+                counts[axis + "_local_negative"] += sum(v < 0 for v in values)
+                if repeated is None or any(side[index] is None for side in repeated):
+                    continue
+                other = [side[index] for side in repeated]
+                stable = all(
+                    (v > 0) - (v < 0) == (w > 0) - (w < 0)
+                    for v, w in zip(values, other, strict=True)
+                )
+                counts[axis + "_both_directions_stable"] += stable
+                counts[axis + "_repeat_consistent_reversal"] += stable and reversal
+                counts[axis + "_repeat_direction_changed"] += not stable
+                changes[role, source][axis].append(
+                    statistics.mean(abs(v - w) for v, w in zip(values, other, strict=True))
+                )
+    result = {}
+    for role, sources in summary.items():
+        result[role] = {
+            s: dict(
+                counts=c,
+                repeated_native_groups=len(repeated_groups[role, s]),
+                mean_absolute_local_change_on_repeat={
+                    axis: statistics.mean(v) for axis, v in changes[role, s].items()
+                },
+            )
+            for s, c in sources.items()
+        }
+    publish(
+        out / "noise-and-opportunities.json",
+        dict(
+            sources=result,
+            net_lambda=PENALTY,
+            direction="positive, tied, negative on measured scalar differences",
+            counting_unit="one native conditional unit for a reversal or a full repeat",
+        ),
+    )
+    return result

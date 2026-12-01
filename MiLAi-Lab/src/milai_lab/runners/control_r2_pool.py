@@ -282,3 +282,89 @@ def prepare_pool(root, dataset, db, directories, destination):
     publish(destination / "target.json", target)
     publish(destination / "support.json", dict(support))
     return states
+
+
+def audit_replays(root, dataset):
+    """Compare actual Host continuations and complete Reader wires with paid terminal records."""
+    import random
+    from contextlib import closing
+
+    from milai_lab.datasets.memory_control_store import connect
+    from milai_lab.methods.memory_control import FixedContextMemoryPolicy
+    from milai_lab.runners.control_policy_iteration import companion_task
+    from milai_lab.runners.pretrained_control_train import restore_terminal_history
+    from milai_lab.runners.qrag_milai_env import cold_root, collect_terminal
+
+    origins = read(root / "r2/train-pool/target.json")["sources"]
+    states = read_gzip(root / "r2/train-pool/roots.json.gz")
+    groups = defaultdict(list)
+    for row in states.values():
+        path = Path(row["pack"])
+        groups[path.parent.parent, row["source"]].append(path)
+    policy = FixedContextMemoryPolicy(4)
+    manifest = []
+    companion_origins = set()
+
+    def check(record, simulated):
+        for k in ("reader_wire", "action_trace", "termination_reason", "immediate_cost"):
+            if simulated[k] != record[k]:
+                raise ValueError(f"Changed replay field {k} for {record['receipt_id']}")
+        for k in ("reader_material_tokens", "incremental_material_tokens"):
+            if record["costs"][k] != simulated["costs"][k]:
+                raise ValueError(f"Changed material usage for {record['receipt_id']}")
+
+    with closing(connect(dataset.path)) as db:
+        for (directory, source), packs in sorted(groups.items()):
+            selected = random.Random(20261201).sample(sorted(packs), min(16, len(packs)))  # noqa: S311
+            for path in selected:
+                row = restore_terminal_history(read_gzip(path))
+                task = db.execute(
+                    "SELECT * FROM experiment_tasks WHERE id=? AND experiment_role='train'",
+                    (row["task_id"],),
+                ).fetchone()
+                history = row["online"]["observation"]["action_history"]
+                pool = None
+                for outcome in row["outcomes"]:
+                    aid = outcome["first_action_id"]
+                    session, actions, _ = cold_root(dataset, db, task, 2048, history, pool)
+                    pool = session.pool
+                    online = json.loads(json.dumps(session.online(actions)))
+                    if online != row["online"]:
+                        raise ValueError(
+                            f"Current observation differs from paid root {row['root_state_id']}"
+                        )
+                    first = next(a for a in actions if a.id == aid)
+                    rid = outcome["reader_receipt_ids"][0]
+                    record = read_gzip(directory / "receipts" / (rid + ".json.gz"))
+                    sim = collect_terminal(session, policy, record["reader_wire"]["seed"], first)
+                    check(record, sim)
+                    manifest.append(
+                        dict(
+                            root=row["root_state_id"],
+                            source=source,
+                            directory=str(directory),
+                            receipt=rid,
+                        )
+                    )
+                    peer = outcome.get("companion_receipt_id")
+                    if peer and (directory, peer) not in companion_origins:
+                        companion = companion_task(db, task)
+                        peer_session, _, _ = cold_root(dataset, db, companion, 2048)
+                        rec = read_gzip(directory / "receipts" / (peer + ".json.gz"))
+                        check(
+                            rec, collect_terminal(peer_session, policy, rec["reader_wire"]["seed"])
+                        )
+                        companion_origins.add((directory, peer))
+    publish(
+        root / "r2/continuation-replay-audit.json",
+        dict(
+            policy="FixedContextMemoryPolicy",
+            reads=4,
+            root_quota_per_source_and_round=16,
+            source_rounds=origins,
+            focal_replays=len(manifest),
+            distinct_companion_receipts=len(companion_origins),
+            checks=manifest,
+            reader_requests=0,
+        ),
+    )
