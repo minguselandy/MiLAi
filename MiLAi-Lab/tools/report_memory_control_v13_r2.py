@@ -992,6 +992,26 @@ def report_natural(root, cohort="curve", tag="primary"):
         publish(base / "outside-dev150.json", outside_screen_result(root, results))
     if tag == "retrieval-f11":
         retrieval_transfer_result(root, base, results)
+    if tag == "controls-f11":
+        from milai_lab.scorers.memory_control_episode_metrics import same_wire_dev_repeat
+
+        candidate = read(root / "r2/development-selection.json")["candidate"]
+        left = root / "r2/natural/primary/curve/runs" / candidate
+        right = runs / candidate
+        _, first = input_result(left)
+        _, second = input_result(right)
+        wire_matches = sum(
+            bool(v.get("reader_wire")) and v.get("reader_wire") == second[t].get("reader_wire")
+            for t, v in first.items()
+        )
+        result = dict(tasks=len(first), same_wire_matches=wire_matches, new_reader_requests=0)
+        if wire_matches == len(first) and all(
+            r.get("grade") for packets in (first, second) for r in packets.values()
+        ):
+            result["reader_variation"] = same_wire_dev_repeat(
+                left, right, read(root / "rosters/curve-2048.json"), repeats=5000, seed=20261201
+            )
+        publish(base / "candidate-repeat.json", result)
     if tag == "primary" or tag == "controls-f11":
         from diagnose_memory_control_v13_recall import diagnose
 
