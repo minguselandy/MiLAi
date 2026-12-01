@@ -76,57 +76,101 @@ def save_epoch(model, directory, base, root, *, compact):
         _sync_dir(directory.parent)
 
 
+def _compact_closed_epoch(cp, base, workspace):
+    raw = cp / "control.pt"
+    meta = cp / "control.xor.json"
+    if not meta.is_file():
+        record = _verified_delta(raw, base, cp, cp, workspace)
+    else:
+        record = read(meta)
+        if (
+            Path(record["base"]) != base
+            or Path(record["delta"]) != cp / "control.xor.gz"
+            or (cp / "control.xor.gz").stat().st_size != record["delta_bytes"]
+        ):
+            raise ValueError("Invalid retained archive")
+        if raw.exists():
+            # Reconcile interruption after publication and before reclaiming raw.
+            with TemporaryDirectory(dir=workspace) as temp:
+                restored = restore_weight(meta, Path(temp) / "control.pt")
+                with restored.open("rb") as a, raw.open("rb") as b:
+                    for x, y in zip(
+                        iter(lambda: a.read(CHUNK), b""),
+                        iter(lambda: b.read(CHUNK), b""),
+                        strict=True,
+                    ):
+                        if x != y:
+                            raise ValueError("Existing archive cannot replace original")
+    if raw.exists():
+        st = raw.stat()
+        if (st.st_size, st.st_mtime_ns) != (
+            record["logical_bytes"],
+            record["mtime_ns"],
+        ):
+            raise ValueError("Checkpoint changed after byte verification")
+        raw.unlink()
+        _sync_dir(cp)
+    return record
+
+
 def compact_primary(root):
-    """Only closed seed11 intermediate weights are eligible; the R1 base is read-only."""
+    """Retain verified native-equivalent snapshots on the requested persistent volume."""
     workspace = root / "staging/r2-publication"
     workspace.mkdir(parents=True, exist_ok=True)
     out = root / "r2"
     base = parent_checkpoint(root, 11) / "control.pt"
+    choice = read(out / "development-selection.json")
     results = []
+
+    def compact(arm, epoch):
+        fit = out / "fits" / (arm + "-f11")
+        if read(fit / "complete.json")["status"] != "completed":
+            raise ValueError("Expected a closed R2 fit")
+        with fit_owner(fit, fit):
+            return _compact_closed_epoch(fit / f"epoch-{epoch}", base, workspace)
+
     with phase_unit(phase_directory(out), "fit"):
         for arm in ("abs_s", "adv_s", "adv_x"):
-            fit = out / "fits" / (arm + "-f11")
-            if read(fit / "complete.json")["status"] != "completed":
-                raise ValueError("Expected a closed R2 fit")
-            with fit_owner(fit, fit):
-                for epoch in (2, 4):
-                    cp = fit / f"epoch-{epoch}"
-                    raw = cp / "control.pt"
-                    meta = cp / "control.xor.json"
-                    if not meta.is_file():
-                        record = _verified_delta(raw, base, cp, cp, workspace)
-                    else:
-                        record = read(meta)
-                        if (
-                            Path(record["base"]) != base
-                            or Path(record["delta"]) != cp / "control.xor.gz"
-                            or (cp / "control.xor.gz").stat().st_size != record["delta_bytes"]
-                        ):
-                            raise ValueError("Invalid retained archive")
-                        if raw.exists():
-                            # Reconcile interruption after publication and before reclaiming raw.
-                            with TemporaryDirectory(dir=workspace) as temp:
-                                restored = restore_weight(meta, Path(temp) / "control.pt")
-                                with restored.open("rb") as a, raw.open("rb") as b:
-                                    for x, y in zip(
-                                        iter(lambda: a.read(CHUNK), b""),
-                                        iter(lambda: b.read(CHUNK), b""),
-                                        strict=True,
-                                    ):
-                                        if x != y:
-                                            raise ValueError(
-                                                "Existing archive cannot replace original"
-                                            )
-                    if raw.exists():
-                        st = raw.stat()
-                        if (st.st_size, st.st_mtime_ns) != (
-                            record["logical_bytes"],
-                            record["mtime_ns"],
-                        ):
-                            raise ValueError("Checkpoint changed after byte verification")
-                        raw.unlink()
-                        _sync_dir(cp)
-                    results.append(record)
+            results.extend(compact(arm, e) for e in (2, 4))
+        plan_file = out / "primary-storage-plan.json"
+        if not plan_file.is_file():
+            stat = os.statvfs(out)
+            available = stat.f_bfree * stat.f_frsize
+            estimate = max(x["delta_bytes"] for x in results)
+            projected = out / "archive-size-projection.json"
+            if projected.is_file():
+                estimate = max(
+                    estimate,
+                    max(
+                        q["estimated_full_bytes"]
+                        for q in read(projected)["estimated_snapshots"].values()
+                    ),
+                )
+            # Budget actual retained follow-ups and space for two concurrently published weights.
+            future = (2 * (len(choice["fit_seeds"]) - 1) + int(choice["conditional_controls"])) * 3
+            required = (future + 2) * estimate
+            extra = []
+            planned_free = available
+            for arm in ("abs_s", "adv_s", "adv_x"):
+                if planned_free >= required:
+                    break
+                if arm == choice["candidate"]:
+                    continue
+                extra.append(arm)
+                planned_free += base.stat().st_size - estimate
+            publish(
+                plan_file,
+                dict(
+                    free_after_intermediate_bytes=available,
+                    estimated_max_delta_bytes=estimate,
+                    remaining_followup_snapshots=future,
+                    parallel_publication_allowance=2,
+                    retained_native_candidate=choice["candidate"],
+                    extra_closed_final_archives=extra,
+                ),
+            )
+        for arm in read(plan_file)["extra_closed_final_archives"]:
+            results.append(compact(arm, 6))
     publish(
         out / "primary-intermediate-storage.json",
         dict(
