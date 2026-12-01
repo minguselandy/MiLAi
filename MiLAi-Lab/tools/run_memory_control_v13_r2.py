@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import os
 import shlex
 import subprocess
@@ -203,17 +204,19 @@ def main():
         ),
     )
     if args.stage == "prepare":
-        with closing(connect(dataset.path)) as db:
-            prepare_pool(project, dataset, db, d0_paths(project), project / "r2/d0")
-        from milai_lab.runners.control_policy_iteration import read_gzip
-        from milai_lab.runners.control_r2_inputs import audit_inputs, cache_inputs
+        with (project / "r2/.prepare-fit.lock").open("a") as owner:
+            fcntl.flock(owner, fcntl.LOCK_EX)
+            with closing(connect(dataset.path)) as db:
+                prepare_pool(project, dataset, db, d0_paths(project), project / "r2/d0")
+            from milai_lab.runners.control_policy_iteration import read_gzip
+            from milai_lab.runners.control_r2_inputs import audit_inputs, cache_inputs
 
-        audit_inputs(project)
-        cache_inputs(
-            project,
-            [Path(v["pack"]) for v in read_gzip(project / "r2/d0/roots.json.gz").values()],
-            "d0",
-        )
+            audit_inputs(project)
+            cache_inputs(
+                project,
+                [Path(v["pack"]) for v in read_gzip(project / "r2/d0/roots.json.gz").values()],
+                "d0",
+            )
     elif args.stage == "fit":
         from milai_lab.runners.control_r2_fit import fit
 

@@ -1564,6 +1564,85 @@ def retained_models(root):
     )
 
 
+def deployment_table(root):
+    import csv
+
+    out = root / "r2"
+    records = []
+    for path in sorted((out / "natural").glob("*/*/results.json")):
+        data = read(path)
+        tag = path.parents[1].name
+        for method, model in data["deployments"].items():
+            meta = dict(
+                suite=tag,
+                cohort=model["cohort"],
+                method=method,
+                fit_seed=model["arm"].get("seed"),
+                deployed_lambda=model["arm"].get("utility_lambda"),
+            )
+            for source, v in data["workloads"][method].items():
+                native = model["native"][source]
+                cost = v["resources"]
+                offset = model["policy_load_ms_per_attempt"]
+                latency = cost["episode_live_readout_ms"]
+                records.append(
+                    dict(
+                        **meta,
+                        source=source,
+                        tasks=v["tasks"],
+                        quality_lower_points=100 * native["full_range"][0],
+                        quality_upper_points=100 * native["full_range"][1],
+                        input_known=cost["reader_input_tokens"]["n"],
+                        input_tokens=cost["reader_input_tokens"]["total"],
+                        output_known=cost["reader_output_tokens"]["n"],
+                        output_tokens=cost["reader_output_tokens"]["total"],
+                        material_tokens=cost["reader_material_tokens"]["total"],
+                        reads=sum(int(k) * n for k, n in v["read_count_histogram"].items()),
+                        controller_gpu_ms=cost.get("controller_gpu_ms", {}).get("total"),
+                        p50_steady_ms=latency["p50"],
+                        p95_steady_ms=latency["p95"],
+                        amortized_policy_load_ms_per_attempt=offset,
+                        p50_with_load_ms=latency["p50"] + offset
+                        if latency["p50"] is not None and offset is not None
+                        else None,
+                        p95_with_load_ms=latency["p95"] + offset
+                        if latency["p95"] is not None and offset is not None
+                        else None,
+                    )
+                )
+            cost = model["resources"]
+            latency = cost["episode_live_readout_ms"]
+            loaded = model["live_readout_plus_load_ms"] or {}
+            records.append(
+                dict(
+                    **meta,
+                    source="SOURCE_MACRO_QUALITY_AND_WORKLOAD_TOTALS",
+                    tasks=model["registered_tasks"],
+                    quality_lower_points=model["macro_range_points"][0],
+                    quality_upper_points=model["macro_range_points"][1],
+                    input_known=cost["reader_input_tokens"]["n"],
+                    input_tokens=cost["reader_input_tokens"]["total"],
+                    output_known=cost["reader_output_tokens"]["n"],
+                    output_tokens=cost["reader_output_tokens"]["total"],
+                    material_tokens=cost["reader_material_tokens"]["total"],
+                    reads=model["action_counts"]["reads"]["total"],
+                    controller_gpu_ms=cost.get("controller_gpu_ms", {}).get("total"),
+                    p50_steady_ms=latency["p50"],
+                    p95_steady_ms=latency["p95"],
+                    amortized_policy_load_ms_per_attempt=model["policy_load_ms_per_attempt"],
+                    p50_with_load_ms=loaded.get("p50"),
+                    p95_with_load_ms=loaded.get("p95"),
+                )
+            )
+    destination = out / "natural-deployments.csv"
+    temporary = destination.with_suffix(".tmp")
+    with temporary.open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(records[0]))
+        writer.writeheader()
+        writer.writerows(records)
+    temporary.replace(destination)
+
+
 def close_accounts(root):
     """Close the phase and project ledgers against distinct physical provider responses."""
     from report_memory_control_v13_project_cost import aggregate
@@ -1576,6 +1655,7 @@ def close_accounts(root):
     if (out / "development-selection.json").is_file():
         historical_tune_anchors(root)
     retained_models(root)
+    deployment_table(root)
     requests = {}
     for stage in ("collect-pilot", "collect-main"):
         row = read(out / stage / "accounting.json")
