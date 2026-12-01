@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import random
 import sqlite3
@@ -15,7 +14,12 @@ from typing import Any
 from milai_lab.datasets.memory_control_normalize import MUSIQUE, PERSONA
 from milai_lab.datasets.memory_control_outcomes import outcome_supervision, run_protocols
 from milai_lab.datasets.memory_control_protocols import DELTA_NAVIGATION
-from milai_lab.datasets.memory_control_reader_task import ReaderTask, correct_options, reader_task
+from milai_lab.datasets.memory_control_reader_task import (
+    ReaderTask,
+    correct_options,
+    reader_task,
+    released_reader_task,
+)
 from milai_lab.datasets.memory_control_store import DB_NAME, connect, get_meta, unpack
 from milai_lab.datasets.memory_control_views import tokenize_path
 from milai_lab.methods.dataset_corpus_runtime import CorpusExecution, CorpusPool
@@ -202,14 +206,7 @@ class MemoryControlDataset:
         if source != PERSONA:
             return ReaderTask(source, query)
         if self.control_release and (self.confirm_only or row["experiment_role"] != "confirm"):
-            saved = db.execute(
-                "SELECT options,invalid_reason FROM public_reader_tasks WHERE task_id=?",
-                (task_id,),
-            ).fetchone()
-            if saved is None:
-                raise ValueError("The released public Reader task is missing")
-            return ReaderTask(source, query, tuple(json.loads(saved["options"])),
-                              saved["invalid_reason"])
+            return released_reader_task(db, source, query, task_id)
         if annotation is None:
             annotation = unpack(db.execute("SELECT data FROM annotations WHERE task_id=?",
                                            (task_id,)).fetchone()[0])

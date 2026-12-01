@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from milai_lab.datasets.memory_control_normalize import MUSIQUE, PERSONA, QASPER, persona, qasper
-from milai_lab.datasets.memory_control_reader_task import reader_task
+from milai_lab.datasets.memory_control_reader_task import reader_task, released_reader_task
 from milai_lab.datasets.memory_control_revision import REVISION_SCHEMA
 from milai_lab.datasets.memory_control_store import (
     DB_NAME,
@@ -30,7 +30,6 @@ from milai_lab.datasets.memory_control_store import (
     unpack,
 )
 from milai_lab.datasets.memory_control_views import build_views
-from milai_lab.methods.memory_control_dataset import MemoryControlDataset
 
 # Only identifiers are emitted by ripgrep. Protected corpus contents and answer
 # metrics do not participate in selection.
@@ -314,9 +313,11 @@ def build(args: argparse.Namespace) -> None:
                 raise ValueError("Unresolved fresh dataset references")
             db.commit()
         with closing(connect(new)) as db:
-            dataset = MemoryControlDataset(new)
+            if not (get_meta(db, "build_done") and get_meta(db, "confirmation_only")
+                    and get_meta(db, "observation_scopes") == ["confirm_cold"]):
+                raise ValueError("Incomplete cold confirmation release")
             for row in db.execute("SELECT * FROM experiment_tasks WHERE dataset=?", (PERSONA,)):
-                frozen = dataset.public_reader_task(db, row, row["id"])
+                frozen = released_reader_task(db, row["dataset"], row["query"], row["id"])
                 if not frozen.options and not frozen.invalid_reason:
                     raise ValueError("Incomplete frozen public task")
             assert db.execute("SELECT count(*) FROM states").fetchone()[0] == 0

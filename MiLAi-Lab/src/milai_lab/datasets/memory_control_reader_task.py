@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import random
+import sqlite3
 from dataclasses import dataclass
 from string import ascii_uppercase
 from typing import Any
@@ -38,6 +40,16 @@ class ReaderTask:
             "required": list(fields),
             "additionalProperties": False,
         }
+
+
+def released_reader_task(db: sqlite3.Connection, source: str, query: str, task_id: int) -> ReaderTask:
+    """Read the already frozen option order used by the public Host and release builder."""
+    saved = db.execute(
+        "SELECT options,invalid_reason FROM public_reader_tasks WHERE task_id=?", (task_id,)
+    ).fetchone()
+    if saved is None:
+        raise ValueError("The released public Reader task is missing")
+    return ReaderTask(source, query, tuple(json.loads(saved["options"])), saved["invalid_reason"])
 
 
 def reader_task(
