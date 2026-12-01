@@ -93,7 +93,19 @@ def render(root, template):
     joint = full.get("seed_and_group_sensitivity", {}).get("quality_interval_95")
     sensitivity = freeze["independent_supplement_sensitivity"]["contrasts"]["B1"]
     mechanism = read(out / "mechanism-three-seed.json")["metrics"]
+    ablation_paths = controls["paired_behaviour"]
+
+    def differences(method, key):
+        return sum(v[key] for v in ablation_paths[f"{left} vs {left}-{method}"].values())
+
+    natural_repeat = read(directory / "candidate-repeat.json")
     fields = dict(
+        noset_changed=differences("NoSet", "deliveries_changed"),
+        highest_changed=differences("highest", "deliveries_changed"),
+        exact_repeat_wires=natural_repeat["same_wire_matches"],
+        repeat_quality_difference=value(
+            natural_repeat.get("reader_variation", {}).get("quality_delta_points")
+        ),
         cross_effect=f"{mechanism['cross_mae']['macro']:+.5f}",
         cross_joint=interval(mechanism["cross_mae"]["fit_and_native_group_95"], 5),
         regret_effect=f"{mechanism['regret']['macro']:+.5f}",
