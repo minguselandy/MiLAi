@@ -360,6 +360,11 @@ def make_policy(
             )
             return policy_menu, pretrained
         pretrained = PretrainedControl.load(Path(arm["checkpoint"]), device=device)
+        if "encoder_batch_tokens" in arm:
+            token_limit = arm["encoder_batch_tokens"]
+            if type(token_limit) is not int or token_limit < pretrained.limit:
+                raise ValueError("Encoder batch token budget must accommodate a full sequence")
+            pretrained.encoder_batch_tokens = token_limit
         policy = PretrainedPolicy(pretrained, arm["utility_lambda"])
         return PolicyMenu(policy, precision=arm.get("precision", "learned")), pretrained
     if name == "qrag_milai":

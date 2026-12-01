@@ -43,6 +43,7 @@ class PretrainedControl(nn.Module):
         self.cost_scale = cost_scale
         self.limit = limit
         self.object_batch = object_batch
+        self.encoder_batch_tokens = 2 * limit
         self.history = history
         self.tokenizer = AutoTokenizer.from_pretrained(str(self.backbone), local_files_only=True)
         self.reranker = AutoModelForSequenceClassification.from_pretrained(
@@ -98,7 +99,7 @@ class PretrainedControl(nn.Module):
                 longest = len(sequences[i])
                 while end_index < min(len(sequences), i + self.object_batch):
                     next_longest = max(longest, len(sequences[end_index]))
-                    if next_longest * (end_index - i + 1) > 2 * self.limit:
+                    if next_longest * (end_index - i + 1) > self.encoder_batch_tokens:
                         break
                     end_index += 1
                     longest = next_longest
