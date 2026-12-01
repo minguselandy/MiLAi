@@ -459,6 +459,12 @@ def run_fit(root, dataset, arm, seed, device, profile, no_set, dest):
                             ),
                         )
                     del baseline
+        if no_set:
+            # Check the actual cost row on the same ablated input before and after quality reset.
+            # The original R1 full-input reload was already compared with its saved receipt above.
+            model.no_set = True
+            with torch.inference_mode():
+                _, f = model.score(proof["online"])
         model.initialize_r2(arm, no_set=no_set)
         with torch.inference_mode():
             after_q, after_f = model.score(proof["online"])

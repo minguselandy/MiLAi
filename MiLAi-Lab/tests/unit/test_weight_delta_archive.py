@@ -97,3 +97,36 @@ def test_closed_archive_native_loader_and_once_per_dispatch(tmp_path):
     assert not first.exists() and not weight.exists()
     with native_weight_file(directory) as restored:
         assert restored.read_bytes() == payload
+
+
+def test_published_epoch_reloads_after_atomic_directory_move(tmp_path):
+    import json
+
+    import torch
+
+    from milai_lab.methods.pretrained_control import native_weight_file
+    from milai_lab.runners.control_r2_storage import save_epoch
+
+    class Tiny:
+        def __init__(self, value):
+            self.value = value
+
+        def save(self, path):
+            path.mkdir(parents=True)
+            torch.save({"weight": self.value}, path / "control.pt")
+            (path / "controller.json").write_text(
+                json.dumps({"quality_semantics": "signed_advantage"})
+            )
+
+    base = tmp_path / "base"
+    Tiny(torch.zeros(16)).save(base)
+    values = torch.arange(16, dtype=torch.float32)
+    dest = tmp_path / "fit" / "epoch-2"
+    dest.parent.mkdir()
+    save_epoch(Tiny(values), dest, base / "control.pt", tmp_path, compact=True)
+    metadata = json.loads((dest / "control.xor.json").read_text())
+    assert metadata["delta"] == str(dest / "control.xor.gz")
+    assert not (dest / "control.pt").exists()
+    with native_weight_file(dest) as path:
+        assert torch.equal(torch.load(path, weights_only=True)["weight"], values)
+    assert not path.exists()

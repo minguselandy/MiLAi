@@ -118,6 +118,12 @@ def compact_primary(root):
                                                 "Existing archive cannot replace original"
                                             )
                     if raw.exists():
+                        st = raw.stat()
+                        if (st.st_size, st.st_mtime_ns) != (
+                            record["logical_bytes"],
+                            record["mtime_ns"],
+                        ):
+                            raise ValueError("Checkpoint changed after byte verification")
                         raw.unlink()
                         _sync_dir(cp)
                     results.append(record)
