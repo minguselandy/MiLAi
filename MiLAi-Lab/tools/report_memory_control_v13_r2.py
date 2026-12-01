@@ -1151,6 +1151,9 @@ def frozen_development(root):
         method_contracts=identities,
         development_contrasts=contrasts,
         development_outside_primary_groups=sensitivity,
+        independent_supplement_sensitivity=supplement_sensitivity(
+            root, families, candidate, control, roster
+        ),
         deployment_selection="quality-blind B1 macro input matching",
         lambda_grid=GRID,
         input_tolerance=0.05,
@@ -1299,10 +1302,266 @@ def supplement_missing(root, dataset, tag, cohort):
                 paid=sum(r["actual_requests"] or 0 for r in paid),
                 unknown=sum(r["actual_requests"] is None for r in paid),
                 succeeded=sum(bool(r.get("grade")) for r in paid),
-                scope=("Independent same-wire answer and usage sensitivity. "
-                       "Original firsts and latency are retained."),
+                scope=(
+                    "Independent same-wire answer and usage sensitivity. "
+                    "Original firsts and latency are retained."
+                ),
             ),
         )
+
+
+def historical_tune_anchors(root):
+    from milai_lab.scorers.memory_control_episode_metrics import paired_comparison
+
+    out = root / "r2"
+    roster = read(root / "rosters/tune-2048.json")
+    original = read(out / "natural/primary/curve/results.json")["deployments"]
+    current = read(out / "natural/tune-f11/tune/results.json")["deployments"]
+    target = {
+        k: {key: v for key, v in original[k]["arm"].items() if key != "name"}
+        for k in ("DQ-R1", "PQ-A-R1")
+    }
+    candidates = defaultdict(list)
+    for path in sorted((root / "r1").rglob("protocol.json")):
+        protocol = read(path)
+        pop = protocol.get("population") or {}
+        arm = protocol.get("arm") or {}
+        if (pop.get("role"), pop.get("v13_role"), pop.get("tasks")) != (
+            "dev",
+            "tune",
+            roster["tasks"],
+        ):
+            continue
+        clean = {k: v for k, v in arm.items() if k != "name"}
+        for name, wanted in target.items():
+            if clean == wanted and read(path.parent / "run.json").get("status") == "COMPLETED":
+                candidates[name].append(path.parent)
+    results = {k: [] for k in target}
+    for name, paths in candidates.items():
+        for path in paths:
+            historical = summarize_run(path)
+            contrasts = {}
+            for method, v in current.items():
+                if method == "B1":
+                    continue
+                m = paired_comparison(
+                    [Path(v["path"])], path, repeats=5000, seed=20261201, dev_roster=roster
+                )
+                contrasts[method] = {
+                    k: m[k]
+                    for k in (
+                        "quality_delta_points",
+                        "quality_interval_95",
+                        "reader_input_token_savings",
+                        "token_savings_interval_95",
+                    )
+                }
+            results[name].append(
+                dict(
+                    run=str(path),
+                    arm=historical["arm"],
+                    historical_macro_range_points=historical["macro_range_points"],
+                    contrasts=contrasts,
+                )
+            )
+    publish(
+        out / "historical-tune-anchors.json",
+        dict(
+            results=results,
+            new_reader_requests=0,
+            scope=(
+                "Already exposed historical seed11 TUNE, same complete roster and exact deployed "
+                "arm except display name"
+            ),
+        ),
+    )
+
+
+def supplement_sensitivity(root, families, candidate, control, roster):
+    from milai_lab.scorers.memory_control_episode_metrics import _paired_metrics
+
+    out = root / "r2"
+    adjusted = defaultdict(list)
+    seeds = defaultdict(list)
+    replacements = []
+    for name in (candidate, control, "B1"):
+        for p in map(Path, families[name]["dev_runs"]):
+            protocol, records = input_result(p)
+            seed = protocol["arm"].get("seed")
+            corrected = {**records}
+            supplement = out / "supplements" / p.parents[2].name
+            if (supplement / "result.json").is_file():
+                for method, tid in read(supplement / "registration.json")["tasks"]:
+                    if method != name:
+                        continue
+                    first = records[tid]
+                    repeat = read_gzip(supplement / "receipts" / f"{method}-{tid}.json.gz")
+                    if first.get("grade") or first["reader_wire"] != repeat["reader_wire"]:
+                        raise ValueError(
+                            "Supplement sensitivity changed an observed first or its wire"
+                        )
+                    if repeat.get("grade"):
+                        costs = {
+                            **first["costs"],
+                            **{
+                                k: repeat["costs"][k]
+                                for k in ("reader_input_tokens", "reader_output_tokens")
+                            },
+                        }
+                        corrected[tid] = {
+                            **first,
+                            "grade": repeat["grade"],
+                            "costs": costs,
+                            "status": repeat["status"],
+                            "reader_result": repeat["reader_result"],
+                        }
+                        replacements.append(
+                            dict(family=name, seed=seed, task_id=tid, source=first["dataset"])
+                        )
+            adjusted[name].append(corrected)
+            seeds[name].append(seed)
+    contrasts = {}
+    for peer in (control, "B1"):
+        m = _paired_metrics(
+            roster,
+            adjusted[candidate],
+            adjusted[peer],
+            seeds[candidate],
+            seeds[peer],
+            repeats=5000,
+            seed=20261201,
+            primary_comparisons=2,
+        )
+        contrasts[peer] = {
+            k: m[k]
+            for k in (
+                "quality_delta_points",
+                "quality_interval_95",
+                "reader_input_token_savings",
+                "token_savings_interval_95",
+                "seed_and_group_sensitivity",
+            )
+            if k in m
+        }
+    return dict(
+        replacements=replacements,
+        contrasts=contrasts,
+        scope=(
+            "Independent same-wire replacements for missing first grades/usage only. "
+            "Original estimates are retained."
+        ),
+    )
+
+
+def retained_models(root):
+    """Verify the logical model inventory and actual root exposure for each retained fit."""
+    out = root / "r2"
+    by_seed = {}
+    fits = {}
+    for path in sorted((out / "fits").iterdir()):
+        if not (path / "run.json").is_file():
+            continue
+        run = read(path / "run.json")
+        c = run["contract"]
+        if c["profile"]:
+            continue
+        if (
+            run["status"] != "completed"
+            or not run["reload_scores_equal"]
+            or read(path / "complete.json")["status"] != "completed"
+        ):
+            raise ValueError(f"Unfinished fit at {path}")
+        updates = [read(f) for f in sorted((path / "updates").glob("*.json"))]
+        order = [m["root_ids"] for m in updates]
+        if by_seed.setdefault(c["seed"], order) != order:
+            raise ValueError("Different actual root exposure within the same fitting seed")
+        epochs = defaultdict(list)
+        for m in updates:
+            epochs[m["epoch"]].extend(m["root_ids"])
+        if len(epochs) != 6 or any(
+            len(ids) != len(set(ids)) or len(ids) != c["root_count"] for ids in epochs.values()
+        ):
+            raise ValueError("A fit did not traverse each root exactly once per epoch")
+        snapshots = {}
+        for epoch in (2, 4, 6):
+            directory = path / f"epoch-{epoch}"
+            native = directory / "control.pt"
+            meta = directory / "control.xor.json"
+            cfg = read(directory / "controller.json")
+            if cfg["quality_semantics"] != c["quality_semantics"] or cfg["no_set"] != c["no_set"]:
+                raise ValueError("Stored controller semantics changed")
+            if native.is_file():
+                snapshots[str(epoch)] = dict(
+                    directory=str(directory), format="native", payload_bytes=native.stat().st_size
+                )
+            else:
+                record = read(meta)
+                base = Path(record["base"])
+                payload = Path(record["delta"])
+                if (
+                    payload != directory / "control.xor.gz"
+                    or payload.stat().st_size != record["delta_bytes"]
+                    or base.stat().st_size != record["logical_bytes"]
+                    or not record["no_sha_validation"]
+                ):
+                    raise ValueError("Unrestorable checkpoint archive")
+                snapshots[str(epoch)] = dict(
+                    directory=str(directory),
+                    format=record["schema"],
+                    metadata=str(meta),
+                    logical_bytes=record["logical_bytes"],
+                    payload_bytes=record["delta_bytes"],
+                    verify_and_encode_seconds=record.get("encode_and_verify_wall_s"),
+                )
+        journal = [
+            json.loads(line)
+            for f in (path / "executions").glob("*.jsonl")
+            for line in f.read_text().splitlines()
+            if line.strip()
+        ]
+        windows = [read(f) for f in (path / "fit-windows").glob("*.json")]
+        fits[path.name] = dict(
+            seed=c["seed"],
+            arm=c["arm"],
+            no_set=c["no_set"],
+            snapshots=snapshots,
+            parameters=c["trainable_parameters"],
+            canonical_updates=len(updates),
+            canonical_exposures=sum(len(ids) for ids in order),
+            executed_updates=len(journal),
+            executed_exposures=sum(m["roots"] for m in journal),
+            cuda_update_hours=sum(
+                m["cuda_forward_ms"] + m["cuda_backward_ms"] + m["cuda_optimizer_ms"]
+                for m in journal
+            )
+            / 3600000,
+            resident_gpu_hours=sum(w["wall_seconds"] for w in windows if "wall_seconds" in w)
+            / 3600,
+            unsettled_fit_windows=sum("wall_seconds" not in w for w in windows),
+            input_tokens=sum(m["input_tokens"] for m in journal),
+            padded_tokens=sum(m["batch_padded_tokens"] for m in journal),
+        )
+    expected = {"abs_s-f11", "adv_s-f11", "adv_x-f11"}
+    if (out / "development-selection.json").is_file():
+        decision = read(out / "development-selection.json")
+        expected.update(
+            f"{method}-f{seed}"
+            for seed in decision["fit_seeds"]
+            for method in (decision["candidate"], decision["trainable_control"])
+        )
+        if decision.get("conditional_controls"):
+            expected.add(decision["candidate"] + "-f11-noset")
+    if set(fits) != expected:
+        raise ValueError(f"Closed fit inventory differs: expected {expected}, found {set(fits)}")
+    publish(
+        out / "retained-models.json",
+        dict(
+            fits=fits,
+            matched_order_within_seed=True,
+            native_restore_command=str(out / "restore-snapshot.sh"),
+            sha_validation=False,
+        ),
+    )
 
 
 def close_accounts(root):
@@ -1314,6 +1573,9 @@ def close_accounts(root):
     from report_memory_control_v13_deployment import paired_musique_sufficiency
 
     multihop_support(root)
+    if (out / "development-selection.json").is_file():
+        historical_tune_anchors(root)
+    retained_models(root)
     requests = {}
     for stage in ("collect-pilot", "collect-main"):
         row = read(out / stage / "accounting.json")
