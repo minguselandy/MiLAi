@@ -547,7 +547,7 @@ PQ-A 相对 B1 的 MuSiQue、QASPER、Persona 质量差依次为 +2.04, +5.45, +
 
 项目计得 Reader 输入 142,623,114 tokens（109,622 次有计量），输出 5,089,228 tokens（109,622 次有计量）。S1 及结果监督拟合已记录的 GPU 作业窗口合计 22.40 小时，采集阶段已记录的控制器 GPU 用时为 16.93 小时。原生 REF 与在线 QR 的作业时数、缺失的旧采集计时及各阶段分项见总账，计时口径分别保留。
 
-[正式原生结果](/cra/milai-experiments/v13-qrag/r1/final-6000/confirmation/result.json) [已闭合派发](/cra/milai-experiments/v13-qrag/r1/final-6000/confirmation/runs/dispatch-summary.json) [全项目实际资源及请求账本](/cra/milai-experiments/v13-qrag/r1/project-reader-costs-after-registered-studies.json)
+[正式原生结果 JSON](MILAI_MEMORY_CONTROL_V13_R1_CONFIRMATION.json) [已闭合派发](/cra/milai-experiments/v13-qrag/r1/final-6000/confirmation/runs/dispatch-summary.json) [全项目实际资源及请求账本](/cra/milai-experiments/v13-qrag/r1/project-reader-costs-after-registered-studies.json)
 
 ## 执行入口和当前结论
 
