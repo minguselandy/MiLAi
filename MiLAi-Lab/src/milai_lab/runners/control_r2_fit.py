@@ -635,3 +635,144 @@ def run_fit(root, dataset, arm, seed, device, profile, no_set, dest):
     )
     if rolling.exists():
         rolling.unlink()
+
+
+def verify_matched_batch(root, dataset, device):
+    """Compare actual 32-root computations and Host deliveries without sending a Reader request."""
+    from milai_lab.methods.memory_control import FixedContextMemoryPolicy
+    from milai_lab.runners.pretrained_control_train import restore_terminal_history
+    from milai_lab.runners.qrag_milai_env import cold_root, collect_terminal
+
+    out = root / "r2"
+    if (out / "full-batch-parity.json").is_file():
+        return
+    start = time.perf_counter()
+    rows = training_data(root, dataset, profile=False)
+    weights = root_weights(rows)
+    alpha = read(out / "gradient-calibration.json")
+    probe = next(b for b in alpha["norms"] if b["nonzero_paired_root_gradients"])
+    indexed = {r["root"]: r for r in rows}
+    batch = [indexed[k] for k in probe["roots"]]
+    if len(batch) != 32:
+        raise ValueError("Expected a full calibrated TRAIN batch")
+    raw = [restore_terminal_history(read_gzip(Path(r["path"]))) for r in batch]
+    reference = None
+    common = collate(batch)
+    for arm in ARMS:
+        torch.manual_seed(11)
+        m = PretrainedControl.load(parent_checkpoint(root, 11), device=device)
+        m.initialize_r2(arm)
+        with torch.inference_mode():
+            outputs = forward(m, batch, common)
+            ranks = []
+            for row, (z, f) in zip(raw, outputs, strict=True):
+                if z.count_nonzero().item():
+                    raise ValueError("R2 quality logits differ at initialization")
+                net = m.net_from_scores(row["online"], z.sigmoid(), f, 0.05)
+                ranks.append(net.mean(1).argsort(descending=True, stable=True).cpu().tolist())
+            costs = [f.detach().cpu() for _, f in outputs]
+        if reference is None:
+            reference = (ranks, costs)
+        elif ranks != reference[0] or not all(
+            torch.equal(x, y) for x, y in zip(costs, reference[1], strict=True)
+        ):
+            raise ValueError(
+                "Initial four-head costs or relative rankings differ across real roots"
+            )
+        del m, outputs
+    model = PretrainedControl.load(out / "fits/adv_x-f11/epoch-6", device=device)
+    # The outer controller retains activation checkpointing. All stochastic layers are disabled.
+    model.train()
+    model.reranker.eval()
+    model.heads.eval()
+    parameters = [
+        next(
+            p
+            for n, p in model.reranker.named_parameters()
+            if "encoder.layer.0" in n and p.ndim == 2
+        ),
+        *[head[-1].weight for head in model.heads],
+    ]
+    variants, grads = [], []
+    for bucketed in (False, True):
+        outputs = (
+            forward(model, batch, common)
+            if bucketed
+            else [
+                model.score_encoded(r["sequences"], r["owners"], r["levels"], r["features"])
+                for r in batch
+            ]
+        )
+        parts = r2_batch_terms(
+            batch, outputs, model.quality_semantics, weights, 11, model.cost_scale
+        )
+        loss = (
+            alpha["alpha_advantage"] * parts["advantage"]
+            + 0.5 * parts["value"]
+            + 0.1 * parts["cost"]
+            + 0.1 * parts["reconstruction"]
+            + alpha["alpha_cross"] * parts["cross"]
+        )
+        derivatives = torch.autograd.grad(loss, parameters)
+        grads.append([g.detach().cpu() for g in derivatives])
+        actions = []
+        with torch.no_grad():
+            for row, (z, f) in zip(raw, outputs, strict=True):
+                net = model.net_from_scores(row["online"], z.sigmoid(), f, 0.05)
+                actions.append(row["online"]["actions"][net.mean(1).argmax().item()]["id"])
+        variants.append(
+            dict(
+                loss=loss.item(),
+                components={k: v.item() for k, v in parts.items()},
+                actions=actions,
+            )
+        )
+        del outputs, derivatives, loss, parts
+    delivered = []
+    with closing(connect(dataset.path)) as db:
+        for i, row in enumerate(raw):
+            task = db.execute(
+                "SELECT * FROM experiment_tasks WHERE id=? AND experiment_role='train'",
+                (row["task_id"],),
+            ).fetchone()
+            prefix = row["online"]["observation"]["action_history"]
+            records = {}
+            pool = None
+            actions = [v["actions"][i] for v in variants]
+            for aid in dict.fromkeys(actions):
+                s, offered, _ = cold_root(dataset, db, task, 2048, prefix, pool)
+                pool = s.pool
+                first = next(a for a in offered if a.id == aid)
+                records[aid] = collect_terminal(s, FixedContextMemoryPolicy(4), 11, first)
+            lrec, rrec = [records[aid] for aid in actions]
+            delivered.append(
+                dict(
+                    root=row["root_state_id"],
+                    sequential=actions[0],
+                    bucketed=actions[1],
+                    same_final_wire=lrec["reader_wire"] == rrec["reader_wire"],
+                    both_wires_assembled=all(x["reader_wire"] is not None for x in (lrec, rrec)),
+                )
+            )
+    publish(
+        out / "full-batch-parity.json",
+        dict(
+            roots=probe["roots"],
+            frozen_parent_rankings_equal=True,
+            frozen_parent_future_costs_equal=True,
+            quality_logits_zero=True,
+            sequential=variants[0],
+            bucketed=variants[1],
+            delivery=delivered,
+            encoder_probe_and_four_output_weights_max_abs_gradient_error=[
+                (a - b).abs().max().item() for a, b in zip(*grads, strict=True)
+            ],
+            encoder_probe_and_four_output_weights_gradient_l2=[
+                [g.norm().item() for g in run] for run in grads
+            ],
+            changed_actions=sum(r["sequential"] != r["bucketed"] for r in delivered),
+            changed_pi0_terminal_wires=sum(not r["same_final_wire"] for r in delivered),
+            wall_s=time.perf_counter() - start,
+            new_reader_requests=0,
+        ),
+    )

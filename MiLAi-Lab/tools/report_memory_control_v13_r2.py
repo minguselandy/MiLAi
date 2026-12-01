@@ -141,6 +141,10 @@ def calibrate_cost(root, dataset, device, configs=None, tag="primary"):
     pop = read(root / "rosters/calibration-2048.json")
     configs = configs or arms(root)
     with phase_unit(phase_directory(dest), "evaluate"), closing(connect(dataset.path)) as db:
+        if tag == "primary":
+            from milai_lab.runners.control_r2_fit import verify_matched_batch
+
+            verify_matched_batch(root, dataset, device)
         estimates = []
         for path in sorted((root / "warm-11/receipts").glob("*.json.gz")):
             receipt = read_gzip(path)
