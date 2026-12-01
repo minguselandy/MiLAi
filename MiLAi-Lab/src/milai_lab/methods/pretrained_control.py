@@ -207,9 +207,15 @@ class PretrainedControl(nn.Module):
                         "cost_scale": self.cost_scale,
                         "object_batch": self.object_batch,
                         "history": self.history,
-                        "quality_semantics": self.quality_semantics,
-                        "anchor_rule": self.anchor_rule,
-                        "no_set": self.no_set,
+                        **(
+                            {
+                                "quality_semantics": self.quality_semantics,
+                                "anchor_rule": self.anchor_rule,
+                                "no_set": self.no_set,
+                            }
+                            if self.quality_semantics != "absolute_r1" or self.no_set
+                            else {}
+                        ),
                     }
                 )
             )

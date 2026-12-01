@@ -94,6 +94,40 @@ def retrieval_selection(root, results):
     return selected
 
 
+def additional_budget_points(root):
+    out = root / "r2"
+    rule = read(out / "brackets/rule.json")
+    if rule["max_new_reader_requests"] != 300 or rule["max_additional_configurations"] != 2:
+        raise ValueError("The bounded budget sensitivity changed")
+    original = read(out / "calibration/primary/selected.json")
+    natural = read(out / "natural/primary/curve/results.json")
+    if natural["dispatch"]["status"] != "COMPLETED":
+        raise ValueError("Usage matching requires the closed primary natural roster")
+    configs = {a["name"]: a for a in original["arms"]}
+    admitted = []
+    for name, row in original["table"].items():
+        actual = natural["actual_input_match"].get(name)
+        if row["status"] != "bracketed" or actual is None or actual["within_5pct"]:
+            continue
+        (peer,) = [p for p in row["bracket"] if p != row["selected"]]
+        admitted.append((abs(row["relative_difference"]), name, peer))
+    selected = sorted(admitted, key=lambda x: (-x[0], x[1]))[:2]
+    points = {
+        name: dict(configs[name], name=name + "-adjacent", utility_lambda=penalty)
+        for _, name, penalty in selected
+    }
+    publish(
+        out / "brackets/selection.json",
+        dict(
+            rule=rule,
+            points=points,
+            primary_input=natural["actual_input_match"],
+            registered_first_calls=len(points) * 150,
+        ),
+    )
+    return list(points.values())
+
+
 def suite(root, study, seed):
     if study == "primary":
         if seed != 11:
@@ -101,6 +135,10 @@ def suite(root, study, seed):
         return "curve", "primary", arms(root), set()
     base = root / "r2"
     results = read(base / "natural/primary/curve/results.json")
+    if study == "brackets":
+        if seed != 11:
+            raise ValueError("Primary budget endpoints use seed11")
+        return "curve", "brackets-f11", additional_budget_points(root), set()
     if study == "retrieval":
         if seed != 11:
             raise ValueError("Initial retrieval transfer uses the registered seed11 arms")
@@ -206,6 +244,17 @@ def choose_point(points, target):
 def calibrate_cost(root, dataset, device, configs=None, tag="primary"):
     dest = root / "r2/calibration" / tag
     pop = read(root / "rosters/calibration-2048.json")
+    if tag == "brackets-f11":
+        publish(
+            dest / "selected.json",
+            dict(
+                arms=configs,
+                reader_requests=0,
+                reference=str(root / "r2/calibration/primary/selected.json"),
+                readout_rule="already registered adjacent grid point",
+            ),
+        )
+        return configs
     configs = configs or arms(root)
     with phase_unit(phase_directory(dest), "evaluate"), closing(connect(dataset.path)) as db:
         if tag == "primary":
@@ -409,8 +458,16 @@ def evaluate(root, device, cohort="curve", tag="primary", exclude=()):
         raise ValueError("Unexpected follow-up TUNE allowance")
     if tag in {"controls-f11", "retrieval-f11"} and (n != 150 or len(configs) != 3):
         raise ValueError("Unexpected DEV ablation allowance")
+    if tag == "brackets-f11" and (n != 150 or not 1 <= len(configs) <= 2):
+        raise ValueError("No additional budget deployment registered or wrong quota")
     return dispatch_development(
-        base, pop, {arm["name"]: arm for arm in configs}, 11, device=device, runs_name="runs"
+        base,
+        pop,
+        {arm["name"]: arm for arm in configs},
+        11,
+        device=device,
+        runs_name="runs",
+        allow_single=tag == "brackets-f11",
     )
 
 
@@ -803,6 +860,25 @@ def report_natural(root, cohort="curve", tag="primary"):
         pairs = [("adv_x", "adv_s"), ("adv_s", "abs_s"), ("adv_x", "abs_s")] + [
             (a, b) for a in ("adv_x", "adv_s", "abs_s") for b in ("DQ-R1", "PQ-A-R1", "B1")
         ]
+    elif tag == "brackets-f11":
+        canonical = read(root / "rosters/curve-2048.json")
+        primary = read(root / "r2/natural/primary/curve/results.json")
+        selected = read(root / "r2/brackets/selection.json")["points"]
+        target = primary["actual_input_match"]["B1"]["macro_mean_input"]
+        match = {
+            a: dict(
+                macro_mean_input=x,
+                relative_to_B1=x / target - 1.0,
+                within_5pct=abs(x / target - 1.0) <= 0.05,
+            )
+            for a, x in input_macro.items()
+        }
+        for original, a in selected.items():
+            for peer in (original, "B1"):
+                contrasts[a["name"] + " vs primary " + peer] = paired_dev_contrast(
+                    results[a["name"]], primary["deployments"][peer], 5000, dev_roster=canonical
+                )
+        pairs = []
     elif tag == "retrieval-f11":
         selected = read(root / "r2/retrieval-focus/deployment-selection.json")["methods"]
         pairs = [(selected[0], selected[1]), (selected[0], "B1"), (selected[1], "B1")]

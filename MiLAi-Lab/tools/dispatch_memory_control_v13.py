@@ -21,11 +21,11 @@ from run_memory_control_v13_evaluation import (
 )
 
 
-def order_contract(arms, width, seed):
+def order_contract(arms, width, seed, *, allow_single=False):
     if width < 1:
         raise ValueError("Positive number of registered tasks per window required")
     names = [a["name"] for a in arms]
-    if len(names) < 2 or len(names) != len(set(names)):
+    if len(names) < (1 if allow_single else 2) or len(names) != len(set(names)):
         raise ValueError("Distinct comparison arms required")
     random.Random(seed).shuffle(names)  # noqa: S311 -- frozen experimental order
     return {

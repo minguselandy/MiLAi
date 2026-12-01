@@ -95,7 +95,9 @@ def main():
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--measure-calibration-workload", action="store_true")
     parser.add_argument(
-        "--study", choices=("primary", "tune", "controls", "retrieval"), default="primary"
+        "--study",
+        choices=("primary", "tune", "controls", "retrieval", "brackets"),
+        default="primary",
     )
     parser.add_argument("--peer-arm", choices=("abs_s", "adv_s", "adv_x"))
     parser.add_argument("--no-set", action="store_true")

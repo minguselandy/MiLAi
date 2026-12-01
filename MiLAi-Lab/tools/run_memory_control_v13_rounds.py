@@ -533,7 +533,8 @@ def record_mechanism_comparison(args, tag, point):
     write_json(output, report)
 
 
-def dispatch_development(suite, population, arms, seed, *, device="cuda", runs_name="dev"):
+def dispatch_development(suite, population, arms, seed, *, device="cuda", runs_name="dev",
+                         allow_single=False):
     """Execute, resume and account for one contemporaneous bounded development comparison."""
     from dispatch_memory_control_v13 import dispatch, order_contract, schedule
 
@@ -543,7 +544,8 @@ def dispatch_development(suite, population, arms, seed, *, device="cuda", runs_n
         "calibration",
     }:
         raise ValueError("Expected a registered development roster")
-    contract = order_contract(list(arms.values()), 16, seed)
+    contract = order_contract(list(arms.values()), 16, seed,
+                              **({"allow_single": True} if allow_single else {}))
     reg = suite / "registration"
     publish(
         reg / "population.json",
