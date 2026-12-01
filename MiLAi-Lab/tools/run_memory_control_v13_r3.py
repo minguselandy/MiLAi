@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import importlib.util
+import os
 import platform
+import subprocess
 import sys
 from contextlib import closing
 from pathlib import Path
@@ -39,6 +42,7 @@ def main():
             "score-course",
             "first-source",
             "pilot",
+            "verify-resume",
             "report",
         ),
     )
@@ -59,12 +63,27 @@ def main():
     if args.stage == "report":
         from diagnose_memory_control_v13_recall import admitted, task_evidence
         from milai_lab.runners.control_r3_coverage import coverage
+        from milai_lab.runners.control_r3_evidence import check_native_groups
         from milai_lab.runners.control_r3_report import report
 
         ds = MemoryControlDataset(args.dataset)
         with closing(connect(ds.path)) as db:
             coverage(root, db, task_evidence, admitted)
+            publish(base / "stage-b/native-group-audit.json", check_native_groups(root, db))
         report(root)
+        # The R2 training environment and plotting environment are independently installed.
+        plot_python = os.environ.get("MILAI_PLOT_PYTHON") or (
+            sys.executable if importlib.util.find_spec("matplotlib") else "/usr/bin/python3"
+        )
+        subprocess.run(  # noqa: S603 -- local plotting entry, with separate path arguments
+            [
+                plot_python,
+                str(Path(__file__).with_name("plot_memory_control_v13_r3.py")),
+                str(base / "stage-b/results.json"),
+            ],
+            check=True,
+            env={**os.environ, "MPLCONFIGDIR": str(base / "plot-cache")},
+        )
         from render_memory_control_v13_r3_results import render
 
         destination = (
@@ -75,7 +94,9 @@ def main():
         (base / "RESULTS.md").write_text(output, encoding="utf-8")
         return
     ds = MemoryControlDataset(args.dataset)
-    lock_name = "pilot" if args.stage in ("score-course", "first-source") else args.stage
+    lock_name = (
+        "pilot" if args.stage in ("score-course", "first-source", "verify-resume") else args.stage
+    )
     with (
         (base / (lock_name + ".lock")).open("a") as lock,
         closing(connect(ds.path)) as db,
@@ -129,7 +150,11 @@ def main():
                     frozen_parameters=sum(p.numel() for p in enc.encoder.parameters()),
                 ),
             )
-            if args.stage == "first-source":
+            if args.stage == "verify-resume":
+                from milai_lab.runners.control_r3_study import verify_completed_resume
+
+                verify_completed_resume(root, host, 11)
+            elif args.stage == "first-source":
                 if not args.source:
                     raise ValueError("Select the registered source to collect")
                 from milai_lab.runners.control_r3_study import first_source

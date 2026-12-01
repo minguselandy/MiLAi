@@ -59,6 +59,20 @@ def episode(root, model, target, annotation, rng):
 def train_support(project, ds, db, device, task_evidence, *, updates, batch, persist):
     if updates < 1 or batch < 1:
         raise ValueError("Positive update and trajectory counts required")
+    folder = project / "r3" / ("qr-support-fit" if persist else "qr-support-verification")
+    if (folder / "result.json").is_file():
+        prior = read(folder / "result.json")
+        complete_batches = all(
+            sum(x["known_support"] for x in row["tasks"]) == batch for row in prior["training"]
+        )
+        if (
+            prior["updates"] != updates
+            or not complete_batches
+            or prior["checkpoint_saved"] != persist
+            or (persist and not (folder / "policy.pt").is_file())
+        ):
+            raise ValueError("Existing support-adapter fit has a different training contract")
+        return
     torch.manual_seed(11)
     tokenizer = AutoTokenizer.from_pretrained(
         project / "models/gte-multilingual-reranker-base", local_files_only=True
@@ -119,7 +133,6 @@ def train_support(project, ds, db, device, task_evidence, *, updates, batch, per
                 tasks=examples,
             )
         )
-    folder = project / "r3" / ("qr-support-fit" if persist else "qr-support-verification")
     if persist:
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / "policy.pt"

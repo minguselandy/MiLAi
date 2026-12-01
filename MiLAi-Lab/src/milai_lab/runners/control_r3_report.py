@@ -11,7 +11,7 @@ import numpy as np
 from milai_lab.datasets.memory_control_report import write_json
 from milai_lab.runners.control_policy_iteration import read_gzip
 from milai_lab.runners.control_r2_pool import read
-from milai_lab.runners.control_r3_evidence import check_roots, check_terminal
+from milai_lab.runners.control_r3_evidence import check_repeats, check_roots, check_terminal
 from milai_lab.runners.control_r3_warm import SOURCES
 
 
@@ -27,7 +27,7 @@ def paired(dev, left, right, seed=11):
         draws = rng.integers(0, len(rows), (5000, len(rows)))
         samples = rows[draws].mean(1)
         boots.append(samples)
-        means = rows.mean(0)
+        means = rows.mean(0).tolist()
         results[source] = dict(
             groups=len(rows),
             quality_difference_pp=100 * (means[0] - means[1]),
@@ -64,7 +64,12 @@ def same_wires(dev, left, right):
                 )
             )
     return {
-        k: dict(units=len(rows), delta=group_uncertainty(rows, "delta_quality_pp"))
+        k: dict(
+            units=len(rows),
+            different_scores=sum(r["delta_quality_pp"] != 0 for r in rows),
+            differing_groups=[r for r in rows if r["delta_quality_pp"] != 0],
+            delta=group_uncertainty(rows, "delta_quality_pp"),
+        )
         for k, rows in strata.items()
     }
 
@@ -98,7 +103,15 @@ def summary(dev):
                     m["costs"].get("pair_counts", {}).get("pair_seconds", 0) for m in members
                 ),
             )
+        all_rows = [items[method] for groups in dev.values() for items in groups.values()]
+        all_members = [m for row in all_rows for m in row["measured"]["members"]]
         table[method] = dict(
+            group_wall_p50_p95_s=np.percentile(
+                [row["group_wall_seconds"] for row in all_rows], [50, 95]
+            ).tolist(),
+            mean_controller_ms=mean(m["costs"]["controller_wall_ms"] for m in all_members),
+            first_pair_encodes=sum(r["first_pair_encodes"] for r in source_rows.values()),
+            pair_hits=sum(r["pair_hits"] for r in source_rows.values()),
             sources=source_rows,
             quality_pp=mean(x["quality_pp"] for x in source_rows.values()),
             input=mean(x["input"] for x in source_rows.values()),
@@ -333,50 +346,6 @@ def reconcile(folder):
     )
 
 
-def quality_plot(output, table, contrasts, curve=None):
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    fig, (left, right) = plt.subplots(1, 2, figsize=(9.5, 3.9), layout="constrained")
-    colors = {"B0": "#546573", "B1": "#d68524", "M": "#207454"}
-    for method, v in table.items():
-        left.scatter(v["input"], v["quality_pp"], s=60, c=colors[method])
-        left.annotate(
-            method, (v["input"], v["quality_pp"]), xytext=(6, 2), textcoords="offset points"
-        )
-    if curve:
-        for method in ("B0", "B1", "M"):
-            x, y = curve[method], table[method]
-            left.plot(
-                [x["input"], y["input"]],
-                [x["quality_pp"], y["quality_pp"]],
-                c=colors[method],
-                alpha=0.75,
-            )
-            left.scatter(x["input"], x["quality_pp"], marker="s", c=colors[method])
-        left.set_title("Square: 1024    Circle: 2048 material tokens", fontsize=9)
-    left.margins(0.2)
-    left.set(
-        xlabel="Mean Reader input (tokens per member)",
-        ylabel="Equal-source native quality (points)",
-    )
-    rows = [*contrasts["M-B0"]["per_source"].items(), ("Macro", contrasts["M-B0"])]
-    for i, (_, v) in enumerate(rows):
-        lo, hi = v["interval_pp"]
-        right.plot([lo, hi], [i, i], c="#657374")
-        right.scatter(v["quality_difference_pp"], i, c="#207454")
-    right.axvline(0, c="#aaaaaa", lw=0.9)
-    right.set(
-        yticks=range(len(rows)),
-        yticklabels=[k for k, _ in rows],
-        xlabel="M minus B0 (points, paired 95% interval)",
-    )
-    fig.savefig(output, dpi=150)
-    plt.close(fig)
-
-
 def report(project):
     folder = project / "r3/stage-b"
     spec = read(folder / "registration.json")
@@ -398,6 +367,7 @@ def report(project):
     if len(records) != 144 or len(roots) != 120 or any(len(dev[s]) != 16 for s in SOURCES):
         raise ValueError("Stage-B cohort or repeat count differs")
     validated = check_roots(roots, folder)
+    validated.update(check_repeats(roots, folder / "receipts"))
     rounds = []
     for i in (1, 2):
         rows = [r for r in roots if r["round"] == i and not r["independent"]]
@@ -478,5 +448,4 @@ def report(project):
         sha_validation=False,
     )
     write_json(folder / "results.json", result)
-    quality_plot(folder / "quality-cost.png", table, contrasts, curve["table"] if curve else None)
     return result

@@ -30,6 +30,7 @@ def render(root):
     m = c["M-B0"]
     increment = c["M-B1"]
     funding = r["accounting"]
+    resume = read(out / "resume-check.json")
 
     def link(title, path):
         return f"[{title}]({path})"
@@ -57,7 +58,7 @@ def render(root):
         text.append(f"| {LABEL[name]} | {cells} | {v['quality_pp']:.2f} | {v['input']:.1f} |")
     text += [
         "",
-        "每个来源 16 个原生组。MuSiQue 的两成员共同决定门控 F1，QASPER 使用答案 F1，PersonaMem 使用准确率。质量以百分点计。成本取实际提示输入，MuSiQue 按每个配对成员折算。区间按来源重采样完整原生组 5,000 次。",
+        "每个来源 16 个原生组。MuSiQue 的两成员共同决定门控 F1，QASPER 使用答案 F1，PersonaMem 使用准确率。质量以百分点计。成本取实际提示输入，MuSiQue 按每个配对成员折算。区间按预登记清单顺序分来源重采样完整原生组 5,000 次。",
         "",
         "| M 相对 B0 | 质量差（百分点） | 配对 95% 区间 |",
         "| --- | ---: | --- |",
@@ -79,6 +80,25 @@ def render(root):
             text.append(
                 f"| {k} | {v['quality_pp']:.2f} / {v['input']:.1f} | {w['quality_pp']:.2f} / {w['input']:.1f} |"
             )
+    text += [
+        "",
+        "| 主预算部署 | 原生单元端到端 p50 / p95（秒） | 每请求控制器均时（毫秒） | GTE pair 首次编码 / 缓存命中 |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for method, v in r["table"].items():
+        first, tail = v["group_wall_p50_p95_s"]
+        cached = (
+            "原 PQ-A 编码路径"
+            if method == "B0"
+            else f"{v['first_pair_encodes']} / {v['pair_hits']}"
+        )
+        text.append(
+            f"| {method} | {first:.2f} / {tail:.2f} | {v['mean_controller_ms']:.1f} | {cached} |"
+        )
+    text += [
+        "",
+        "每个自然任务从空的策略 pair 缓存开始。端到端计时包含该单元的初次编码、Host 准备、Reader 及原生评分，MuSiQue 包含两个成员。模型进程启动与索引构建另行计量。",
+    ]
     text += [
         "",
         link("质量成本图", out / "quality-cost.png")
@@ -133,14 +153,18 @@ def render(root):
             "",
             f"一次配对实例来自 {NAMES[witness['source']]} 任务 {witness['task']}。相同首动作的完整轨迹从 `{first}` 变为 `{second}`，原生质量由 {before['quality']:.2f} 变为 {after['quality']:.2f}。配对成员的动作轨迹一致。这是一次实测路径差异，Reader 独立回答的波动仍会影响其分数。",
         ]
-    same = r["wire_strata"]["M-B1"].get("same_wire", {}).get("units", 0)
+    same_stratum = r["wire_strata"]["M-B1"].get("same_wire", {})
+    changed_stratum = r["wire_strata"]["M-B1"].get("changed_wire", {})
+    same = same_stratum.get("units", 0)
+    same_differences = same_stratum.get("different_scores", 0)
+    changed_differences = changed_stratum.get("different_scores", 0)
     text += [
         "",
         f"最终策略在 {sem['states']} 个实际已读状态上接受语义遮蔽检查。保留槽位、长度、角色、历史和预算后，下一步分布的平均总变差为 {sem['mean_total_variation']:.4f}，其中 {sem['top_action_changed']} 个状态改变最高概率动作。这是对策略输入的干预。",
         "",
         f"后段独立复测覆盖 {len(suffix)} 个被抽中的 READ 比较，其中 {sum(x['advantage'] > 0 and x['repeated_advantage'] > 0 for x in suffix)} 个在两次测量中均优于同根交接。早期状态共有 {len(early)} 个相同首动作获得两轮真实重测。{sum(x['changed_continuation'] for x in early)} 个出现后续轨迹变化，{sum(x['changed_continuation'] and x['delta_utility'] > 0 and x['delta_quality'] > 0 for x in early)} 个同时出现轨迹变化、质量和效用上升。",
         "",
-        f"M 和 B1 有 {same}/48 个 DEV 单元向 Reader 发送了完全相同的请求。各组的有益读取误停机会、无益读取概率、同对象粒度差、共同锚相关性及菜单覆盖诊断见原始结果。单次拟合和有限抽样制约了机制归因。",
+        f"M 和 B1 有 {same}/48 个 DEV 单元向 Reader 发送了完全相同的请求，其中 {same_differences} 个在独立回答中获得不同分数。另有 {48 - same} 个单元改变了请求，其中 {changed_differences} 个的质量发生变化。各组的有益读取误停机会、无益读取概率、同对象粒度差、共同锚相关性及菜单覆盖诊断见原始结果。单次拟合和有限抽样制约了机制归因。",
         "",
         link("复测、首动作、概率与区间", out / "results.json")
         + " · "
@@ -168,7 +192,7 @@ def render(root):
         "",
         "## 支出与对照范围",
         "",
-        f"阶段 B 实际结算 {funding['physical']:,} 次物理请求，取得 {funding['distinct_provider_ids']:,} 个不同的提供方响应 ID。未结状态数为 {len(funding['unresolved'])}。硬上限为 1,200 次。材料 token 只计入一次 Reader 输入。",
+        f"阶段 B 实际结算 {funding['physical']:,} 次物理请求，取得 {funding['distinct_provider_ids']:,} 个不同的提供方响应 ID。未结状态数为 {len(funding['unresolved'])}。硬上限为 1,200 次。完整恢复前后的项目账本均为 {resume['project_generation_after']:,}，{resume['physical_receipts_after']:,} 份收据保持原样。材料 token 只计入一次 Reader 输入。",
         "",
         "| 阶段 | 实际请求 | 输入 token | 输出 token |",
         "| --- | ---: | ---: | ---: |",
@@ -197,8 +221,8 @@ def render(root):
         "export PYTHONPATH=src:tools HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false",
         "export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=3 MKL_NUM_THREADS=3 CUDA_VISIBLE_DEVICES=2",
         "runner=/data/milai-experiments/20261116-small-memory-control/verification-env-v1/bin/python",
-        "for stage in audit warm-labels warm-fit course pilot replay report; do",
-        '    "$runner" tools/run_memory_control_v13_r3.py "$stage" || break',
+        "for stage in audit warm-labels warm-fit course qr-support pilot verify-resume replay report; do",
+        '    "$runner" tools/run_memory_control_v13_r3.py "$stage" || exit 1',
         "done",
         "```",
         "",

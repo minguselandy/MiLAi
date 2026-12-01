@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 import time
 from collections import defaultdict
+from pathlib import Path
 
 from milai_lab.methods.memory_token_policy import visible_observation
 from milai_lab.methods.pretrained_control import PretrainedControl, PretrainedPolicy
@@ -382,3 +383,51 @@ def first_source(project, host, source, seed, natural_only=False):
         if r["repeat"]:
             host.sample_root(r, ref, "pi0", 1, repeat=True)
         print("round 1", source, "root", i + 1, "physical", host.meter.calls, flush=True)
+
+
+def verify_completed_resume(project, host, seed):
+    """Re-enter the pilot normally and compare the paid inventory and shared meter."""
+    folder = host.out
+    if (
+        len(list((folder / "roots").glob("*.json.gz"))) != 120
+        or len(list((folder / "dev").glob("*.json.gz"))) != 144
+    ):
+        raise ValueError("A completed two-round pilot and primary DEV are required")
+    population = read(folder / "registration.json")["dev"]
+    totals = {
+        m: sum(
+            read_gzip(folder / "dev" / f"{m}-{j}.json.gz")["measured"]["input"]
+            for j in range(len(population))
+        )
+        for m in ("M", "B0")
+    }
+    if (
+        abs(totals["M"] / totals["B0"] - 1) > 0.05
+        and len(list((folder / "dev1024").glob("*.json.gz"))) != 144
+    ):
+        raise ValueError("The registered alternate-budget point has not closed")
+
+    def inventory():
+        return {
+            p.name: (p.stat().st_size, p.stat().st_mtime_ns)
+            for p in (folder / "receipts").glob("*.json.gz")
+        }
+
+    meter = Path(host.dataset.host.settings["budget_path"])
+    before = inventory()
+    debit = read(meter)["generation_requests"]
+    run_stage_b(project, host, seed)
+    after = inventory()
+    if before != after or list((folder / "receipts").glob("*.inflight")):
+        raise ValueError("Normal pilot resume changed a physical receipt")
+    status = dict(
+        physical_receipts_before=len(before),
+        physical_receipts_after=len(after),
+        all_receipts_unmodified=True,
+        project_generation_before=debit,
+        project_generation_after=read(meter)["generation_requests"],
+    )
+    dest = folder / "resume-check.json"
+    if dest.exists() and read(dest) != status:
+        dest = folder / "resume-history" / f"{time.time_ns()}.json"
+    publish(dest, status)
