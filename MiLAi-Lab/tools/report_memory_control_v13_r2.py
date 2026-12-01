@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import statistics
+import time
 from collections import Counter, defaultdict
 from contextlib import closing
 from itertools import pairwise
@@ -237,6 +238,23 @@ def calibrate_cost(root, dataset, device, configs=None, tag="primary"):
         for arm in configs:
             train_sources_disjoint(arm, pop["tasks"])
             name = arm["name"]
+            if tag.startswith("tune-f") or tag == "controls-f11":
+                primary = root / "r2/calibration/primary"
+                previous = read(primary / "selected.json")
+                witness = next((primary / name).glob("*.json"), None)
+                if (
+                    witness is not None
+                    and read(witness)["arm"] == arm
+                    and name in previous["table"]
+                ):
+                    if name == "B1":
+                        target = previous["target"]
+                    if target == previous["target"]:
+                        table[name] = dict(
+                            previous["table"][name], measurement_reused_from=str(primary / name)
+                        )
+                        deployed.append(next(a for a in previous["arms"] if a["name"] == name))
+                        continue
             penalties = (
                 [None]
                 if arm["policy"] == "B1"
@@ -253,6 +271,8 @@ def calibrate_cost(root, dataset, device, configs=None, tag="primary"):
             for item in pop["tasks"]:
                 path = dest / name / f"{item['task_id']}.json"
                 if not path.is_file():
+                    started, cpu = time.perf_counter(), time.process_time()
+                    before = dict(model.counters) if model is not None else {}
                     task = db.execute(
                         "SELECT * FROM experiment_tasks WHERE id=? AND experiment_role='dev'",
                         (item["task_id"],),
@@ -291,7 +311,15 @@ def calibrate_cost(root, dataset, device, configs=None, tag="primary"):
                                 prefix=packet["actual_cold_prefix"],
                             )
                         )
-                    publish(path, dict(arm=arm, rows=trace))
+                    resource = dict(
+                        wall_s=time.perf_counter() - started,
+                        cpu_s=time.process_time() - cpu,
+                        controller={k: v - before.get(k, 0) for k, v in model.counters.items()}
+                        if model is not None
+                        else {},
+                        reader_requests=0,
+                    )
+                    publish(path, dict(arm=arm, rows=trace, resources=resource))
                 saved = read(path)
                 if saved["arm"] != arm:
                     raise ValueError("Changed calibration arm")
@@ -324,6 +352,49 @@ def calibrate_cost(root, dataset, device, configs=None, tag="primary"):
             ),
         )
     return deployed
+
+
+def measure_calibration_workload(root, dataset, device):
+    """Meter the full frozen cost trajectory workload and compare to the original records."""
+    out = root / "r2/calibration"
+    original = read(out / "primary/selected.json")
+    tag = "primary-resource-replay"
+    started = time.perf_counter()
+    calibrate_cost(root, dataset, device, arms(root), tag)
+    report = {}
+    for arm in original["arms"]:
+        name = arm["name"]
+        counters = Counter()
+        episodes = changed = 0
+        for path in sorted((out / "primary" / name).glob("*.json")):
+            old = read(path)
+            new = read(out / tag / name / path.name)
+            if old["arm"] != new["arm"]:
+                raise ValueError("Resource replay changed the controller")
+            changed += int(old["rows"] != new["rows"])
+            episodes += len(old["rows"])
+            m = new["resources"]
+            counters.update(m["controller"])
+            counters["task_wall_s"] += m["wall_s"]
+            counters["task_cpu_s"] += m["cpu_s"]
+        report[name] = dict(
+            assembled_episodes=episodes,
+            changed_task_traces=changed,
+            recorded_controller_work=counters,
+        )
+    path = out / tag / "workload.json"
+    if not path.is_file():
+        publish(
+            path,
+            dict(
+                arms=report,
+                elapsed_s=time.perf_counter() - started,
+                reader_requests=0,
+                reference=str(out / "primary/selected.json"),
+                scope="Independent GPU timing of the frozen pre-Reader calibration trajectories",
+            ),
+        )
+    return read(path)
 
 
 def evaluate(root, device, cohort="curve", tag="primary", exclude=()):

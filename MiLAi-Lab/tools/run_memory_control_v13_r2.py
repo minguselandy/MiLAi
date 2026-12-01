@@ -93,6 +93,7 @@ def main():
     parser.add_argument("--seed", choices=(11, 29, 47), type=int, default=11)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--measure-calibration-workload", action="store_true")
     parser.add_argument(
         "--study", choices=("primary", "tune", "controls", "retrieval"), default="primary"
     )
@@ -223,6 +224,13 @@ def main():
     else:
         from report_memory_control_v13_r2 import calibrate_cost, evaluate, report_natural, suite
 
+        if args.measure_calibration_workload:
+            if args.stage != "calibrate-cost" or args.study != "primary":
+                parser.error("The resource replay applies to the frozen primary cost calibration")
+            from report_memory_control_v13_r2 import measure_calibration_workload
+
+            measure_calibration_workload(project, dataset, args.device)
+            return
         cohort, tag, configs, exclude = suite(project, args.study, args.seed)
         if args.stage == "calibrate-cost":
             calibrate_cost(project, dataset, args.device, configs, tag)
