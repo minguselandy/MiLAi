@@ -390,7 +390,7 @@ def reader_tariff_savings(candidate, baseline):
     )
 
 
-def paired_dev_contrast(candidate, baseline, repeats):
+def paired_dev_contrast(candidate, baseline, repeats, *, dev_roster=None):
     """Compare two completed DEV deployments on their common roster."""
     left, right = Path(candidate["path"]), Path(baseline["path"])
     for path in (left, right):
@@ -399,7 +399,7 @@ def paired_dev_contrast(candidate, baseline, repeats):
             raise ValueError("The development contrast requires natural DEV deployments")
         if json.loads((path / "run.json").read_text())["status"] != "COMPLETED":
             raise ValueError("Both development deployments must be complete")
-    result = paired_comparison([left], right, repeats=repeats, seed=20261125)
+    result = paired_comparison([left], right, repeats=repeats, seed=20261125, dev_roster=dev_roster)
     fields = (
         "configured_tasks",
         "independent_groups",
@@ -417,7 +417,7 @@ def paired_dev_contrast(candidate, baseline, repeats):
         [left],
         right,
         repeats=repeats,
-        seed=20261125,
+        seed=20261125,dev_roster=dev_roster,
         policy_load_ms_per_task={
             left: candidate["policy_load_ms_per_attempt"],
             right: baseline["policy_load_ms_per_attempt"],

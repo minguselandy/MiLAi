@@ -11,12 +11,6 @@ import time
 from contextlib import ExitStack, closing
 from pathlib import Path
 
-from milai_lab.datasets.memory_control_report import write_json
-from milai_lab.datasets.memory_control_store import connect
-from milai_lab.methods.memory_control_dataset import MemoryControlDataset
-from milai_lab.runners.control_r2_collection import collect
-from milai_lab.runners.control_r2_pool import d0_paths, parent_checkpoint, prepare_pool, publish
-
 
 def fit_pair(args):
     from milai_lab.runners.v13_phase import phase_directory, phase_unit, state
@@ -99,11 +93,30 @@ def main():
     parser.add_argument("--seed", choices=(11, 29, 47), type=int, default=11)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--profile", action="store_true")
-    parser.add_argument("--study", choices=("primary", "tune", "controls"), default="primary")
+    parser.add_argument(
+        "--study", choices=("primary", "tune", "controls", "retrieval"), default="primary"
+    )
     parser.add_argument("--peer-arm", choices=("abs_s", "adv_s", "adv_x"))
     parser.add_argument("--no-set", action="store_true")
     args = parser.parse_args()
+    if args.stage in {"calibrate-cost", "evaluate"}:
+        # Same CPU execution settings for all six primary arms and any retrieval transfer.
+        os.environ.update(OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="4", OMP_NUM_THREADS="4")
+    from milai_lab.datasets.memory_control_report import write_json
+    from milai_lab.datasets.memory_control_store import connect
+    from milai_lab.methods.memory_control_dataset import MemoryControlDataset
+    from milai_lab.runners.control_r2_collection import collect
+    from milai_lab.runners.control_r2_pool import d0_paths, parent_checkpoint, prepare_pool, publish
+
     project = args.root.resolve()
+    if args.stage in {"calibrate-cost", "evaluate"}:
+        import torch
+
+        torch.set_num_threads(4)
+        publish(
+            project / "r2/natural-cpu.json",
+            dict(torch_threads=4, openblas_threads=1, mkl_threads=4),
+        )
     if args.peer_arm:
         if args.stage != "fit":
             parser.error("--peer-arm requires fit")

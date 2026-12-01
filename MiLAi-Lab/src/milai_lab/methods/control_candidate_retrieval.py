@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import json
 import re
 import time
 import unicodedata
@@ -71,6 +73,35 @@ class HybridFocusRetrieval:
         )
         self.vectors = {}
         self.counters = Counter()
+
+    def model_identity(self):
+        files = ("config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json")
+        return dict(
+            backbone=str(self.backbone.resolve()),
+            architecture=type(self.encoder).__name__,
+            max_tokens=512,
+            readout="l2_normalized_cls",
+            files={
+                f: [(self.backbone / f).stat().st_size, (self.backbone / f).stat().st_mtime_ns]
+                for f in files
+            },
+        )
+
+    def load_public_index(self, directory, dataset_run):
+        manifest = json.loads((directory / "manifest.json").read_text())
+        if manifest["dataset_run"] != dataset_run or manifest["model"] != self.model_identity():
+            raise ValueError("Public document embeddings belong to another dataset or encoder")
+        with gzip.open(directory / "texts.json.gz", "rt") as stream:
+            texts = json.load(stream)
+        values = np.load(directory / "vectors.npy", mmap_mode="r", allow_pickle=False)
+        if (
+            values.shape != (len(texts), self.encoder.config.hidden_size)
+            or values.dtype != np.float32
+            or len(texts) != manifest["texts"]
+            or len(set(texts)) != len(texts)
+        ):
+            raise ValueError("Malformed public focus embedding cache")
+        self.vectors.update(zip(texts, values, strict=True))
 
     @torch.inference_mode()
     def encode(self, texts, *, cache):

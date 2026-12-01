@@ -335,11 +335,36 @@ class CountedController(Protocol):
     def counters(self) -> Mapping[str, int | float]: ...
 
 
+@dataclass
+class RetrievalPolicy:
+    controller: MemoryPolicy
+    retriever: Any
+
+    def choose(self, state: MemoryControlState, actions: list[MemoryAction]) -> str:
+        return self.controller.choose(state, actions)
+
+
 def make_policy(
     dataset: MemoryControlDataset,
     arm: dict[str, Any],
     device: str,
 ) -> tuple[MemoryPolicy, CountedController | None]:
+    if "retrieval" in arm:
+        from milai_lab.methods.control_candidate_retrieval import HybridFocusRetrieval
+
+        spec = arm["retrieval"]
+        if (
+            spec["method"] != "short_focus_phrase_gte_rrf_v1"
+            or arm.get("environment") != "qrag_milai_v13"
+            or arm.get("deployment_scored_objects", 8) != 8
+            or arm["policy"] == "G"
+        ):
+            raise ValueError("Unknown menu or policy for the registered hybrid migration")
+        base = {k: v for k, v in arm.items() if k != "retrieval"}
+        controller, model = make_policy(dataset, base, device)
+        retriever = HybridFocusRetrieval(Path(spec["backbone"]), device="cpu")
+        retriever.load_public_index(Path(spec["index"]), dataset.run_id)
+        return RetrievalPolicy(controller, retriever), model
     reads = arm.get("reads", 4)
     if type(reads) is not int or reads < 1:
         raise ValueError("Policy read count must be positive")
@@ -416,6 +441,7 @@ def start_cold(
     pool: CorpusPool | None = None,
     v13: bool = False,
     scored_objects: int = 8,
+    retriever=None,
 ) -> tuple[CorpusExecution, dict[str, float]]:
     if (
         type(scored_objects) is not int
@@ -426,16 +452,32 @@ def start_cold(
     started = time.perf_counter()
     if pool is None or not use_memory:
         pool = CorpusPool(db, task["root_id"], load_sources=use_memory)
-    focus = (
-        pool.rank(task["query"], 32 if v13 else dataset.config["states"]["candidate_limit"])
-        if use_memory
-        else []
-    )
+    query_start = time.perf_counter()
+    retrieval_costs = {}
+    if retriever is not None:
+        if not v13 or not use_memory or scored_objects != 8:
+            raise ValueError(
+                "Hybrid retrieval requires its registered eight-object V13 environment"
+            )
+        before = dict(retriever.counters)
+        focus = retriever.rank(pool, task["query"], 32)
+        retrieval_costs = {
+            f"retrieval_{key}": value - before.get(key, 0.0)
+            for key, value in retriever.counters.items()
+        }
+    else:
+        focus = (
+            pool.rank(task["query"], 32 if v13 else dataset.config["states"]["candidate_limit"])
+            if use_memory
+            else []
+        )
     indexed = time.perf_counter()
     execution = dataset.start_task(db, task, pool, focus[:scored_objects] if v13 else focus, budget)
     if v13:
         execution.state.action_history = []
     return execution, {
+        **retrieval_costs,
+        **({"retrieval_wall_ms": 1000 * (indexed - query_start)} if retriever is not None else {}),
         "pool_and_bm25_wall_ms": (indexed - started) * 1000,
         "navigation_and_admission_wall_ms": (time.perf_counter() - indexed) * 1000,
     }
@@ -455,9 +497,18 @@ def episode_before_reader(
 ) -> dict[str, Any]:
     started, cpu = time.perf_counter(), time.process_time()
     counters = dict(model.counters) if model else {}
-    session, costs = start_cold(dataset, db, task, budget, use_memory=arm["policy"] != "B0",
-                                pool=pool, v13=arm.get("environment") == "qrag_milai_v13",
-                                scored_objects=arm.get("deployment_scored_objects", 8))
+    retriever = policy.retriever if isinstance(policy, RetrievalPolicy) else None
+    session, costs = start_cold(
+        dataset,
+        db,
+        task,
+        budget,
+        use_memory=arm["policy"] != "B0",
+        pool=pool,
+        v13=arm.get("environment") == "qrag_milai_v13",
+        scored_objects=arm.get("deployment_scored_objects", 8),
+        **({"retriever": retriever} if retriever is not None else {}),
+    )
     if arm["policy"] == "G":
         gold = task_annotation(db, task)
         if task["dataset"] == MUSIQUE:
@@ -544,10 +595,12 @@ def episode_before_reader(
     return {
         **annotation_coverage,
         "status": "ready" if ready else "action_failed",
-        "failure_reason": ("failed_control_operation" if invalid_termination
-                           else packet.failure_reason),
-        "reader_wire": ({**packet.wire, "seed": seed}
-                        if packet.wire and not invalid_termination else None),
+        "failure_reason": (
+            "failed_control_operation" if invalid_termination else packet.failure_reason
+        ),
+        "reader_wire": (
+            {**packet.wire, "seed": seed} if packet.wire and not invalid_termination else None
+        ),
         "capacity": packet.capacity,
         "costs": costs,
         "initial_state": initial_state,
@@ -555,6 +608,7 @@ def episode_before_reader(
         "delivered_material": packet.packet,
         "visible_source_aliases": normalized.source_aliases,
         "actual_cold_prefix": session.prefix,
+        **({"retrieved_focus_ids": session.focus} if retriever is not None else {}),
         "packet_scope": "frozen public static source snapshot",
         "task_id": task["id"],
         "dataset": task["dataset"],

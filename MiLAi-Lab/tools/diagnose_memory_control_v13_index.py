@@ -357,16 +357,166 @@ def focus_hybrid_diagnostic(data, registration, output):
     )
 
 
+def build_focus_index(data, registration, output):
+    """Precompute query-independent embeddings. Exact public text is the only lookup key."""
+    import gzip
+    import tempfile
+
+    import torch
+
+    from milai_lab.methods.control_candidate_retrieval import HybridFocusRetrieval
+    from milai_lab.runners.control_r2_pool import publish, read
+
+    spec = read(registration)
+    if read(registration.parent / "screen.json")["results"]["hybrid"]["macro_top8_difference"] <= 0:
+        raise ValueError("No measured eight-view coverage gain for this index")
+    torch.set_num_threads(spec["cpu_threads"])
+    ds = MemoryControlDataset(data)
+    encoder = HybridFocusRetrieval(Path(spec["backbone"]), "cpu")
+    output_root = output.parent
+    stages = [Path(spec["roster"]), Path(spec["roster"]).parent / "calibration-2048.json"]
+    roster = []
+    curve_count = len(read(stages[0])["tasks"])
+    for p in stages:
+        pop = read(p)
+        if pop["role"] != "dev" or pop["dataset_run_id"] != ds.run_id:
+            raise ValueError("Only registered public development corpora are eligible")
+        roster.extend(pop["tasks"])
+    publish(
+        output_root / "index-source.json",
+        dict(
+            dataset_run=ds.run_id,
+            model=encoder.model_identity(),
+            rosters=list(map(str, stages)),
+            source_tasks=roster,
+            query_or_label_vectors=False,
+        ),
+    )
+    final = output_root / "public-index"
+    if final.is_dir():
+        encoder.load_public_index(final, ds.run_id)
+        return read(final / "manifest.json")
+    parts = output_root / "index-work"
+    parts.mkdir(exist_ok=True)
+    start, cpu = time.perf_counter(), time.process_time()
+    validated = changed = 0
+    with closing(connect(ds.path)) as db:
+        for i, row in enumerate(roster):
+            task = db.execute(
+                "SELECT * FROM experiment_tasks WHERE id=? AND experiment_role='dev'",
+                (row["task_id"],),
+            ).fetchone()
+            if task is None or (task["dataset"], task["native_group"]) != (
+                row["dataset"],
+                row["native_group"],
+            ):
+                raise ValueError("Wrong public corpus role")
+            pool = CorpusPool(db, task["root_id"])
+            shard = parts / f"{i:04}"
+            new = list(
+                dict.fromkeys(
+                    u["index_text"]
+                    for u in pool.documents
+                    if u["index_text"] not in encoder.vectors
+                )
+            )
+            if shard.exists():
+                meta = read(shard / "task.json")
+                if meta["task"] != row or meta["texts"] != len(new):
+                    raise ValueError("Resumed document cache changed membership")
+                if new:
+                    with gzip.open(shard / "texts.json.gz", "rt") as stream:
+                        if json.load(stream) != new:
+                            raise ValueError("Visible short text changed while building index")
+                    vectors = np.load(shard / "vectors.npy", allow_pickle=False)
+                    encoder.vectors.update(zip(new, vectors, strict=True))
+            else:
+                with tempfile.TemporaryDirectory(dir=parts) as temp:
+                    pending = Path(temp) / "data"
+                    pending.mkdir()
+                    tick = time.perf_counter()
+                    before = encoder.counters.copy()
+                    if new:
+                        vectors = encoder.encode(new, cache=True)
+                        np.save(pending / "vectors.npy", vectors, allow_pickle=False)
+                        with gzip.open(pending / "texts.json.gz", "wt", compresslevel=2) as stream:
+                            json.dump(new, stream, ensure_ascii=False)
+                    publish(
+                        pending / "task.json",
+                        dict(
+                            task=row,
+                            texts=len(new),
+                            wall_s=time.perf_counter() - tick,
+                            compute=dict(encoder.counters - before),
+                        ),
+                    )
+                    pending.rename(shard)
+            if i < curve_count:
+                expected = read(output_root / "screen-tasks" / f"{row['task_id']}.json")[
+                    "rankings"
+                ]["hybrid"]
+                actual = encoder.rank(pool, task["query"], 32)
+                validated += 1
+                changed += actual != expected
+            write_json(
+                parts / "progress.json",
+                dict(
+                    tasks=i + 1,
+                    unique_texts=len(encoder.vectors),
+                    checked_screen_rankings=validated,
+                    changed=changed,
+                ),
+            )
+    if changed:
+        raise ValueError(
+            f"{changed} frozen screening rankings changed on public index reconstruction"
+        )
+    with tempfile.TemporaryDirectory(dir=output_root) as temp:
+        pending = Path(temp) / "public-index"
+        pending.mkdir()
+        texts = list(encoder.vectors)
+        np.save(
+            pending / "vectors.npy",
+            np.stack([encoder.vectors[t] for t in texts]),
+            allow_pickle=False,
+        )
+        with gzip.open(pending / "texts.json.gz", "wt", compresslevel=2) as stream:
+            json.dump(texts, stream, ensure_ascii=False)
+        manifest = dict(
+            model=encoder.model_identity(),
+            dataset_run=ds.run_id,
+            texts=len(texts),
+            dim=encoder.encoder.config.hidden_size,
+            verified_top32_rankings=validated,
+            changed=changed,
+            preparation_wall_this_invocation_s=time.perf_counter() - start,
+            preparation_cpu_this_invocation_s=time.process_time() - cpu,
+            shard_receipts=str(parts),
+            new_reader_requests=0,
+            sha_validation=False,
+        )
+        publish(pending / "manifest.json", manifest)
+        pending.rename(final)
+    return manifest
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--registration", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--focus-hybrid", action="store_true")
+    parser.add_argument("--build-public-index", action="store_true")
     args = parser.parse_args()
-    result = (
-        focus_hybrid_diagnostic(args.data, args.registration, args.output)
-        if args.focus_hybrid
-        else diagnose(args.data, args.registration)
-    )
-    write_json(args.output, result)
+    if args.focus_hybrid or args.build_public_index:
+        import fcntl
+
+        if args.focus_hybrid and args.build_public_index:
+            parser.error("Choose either the retrieval diagnostic or the public index build")
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        with args.output.with_suffix(".lock").open("a") as owner:
+            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            run = build_focus_index if args.build_public_index else focus_hybrid_diagnostic
+            write_json(args.output, run(args.data, args.registration, args.output))
+    else:
+        write_json(args.output, diagnose(args.data, args.registration))

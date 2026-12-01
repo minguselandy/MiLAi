@@ -56,6 +56,43 @@ def arms(root, seed=11, selected=("abs_s", "adv_s", "adv_x"), *, include_r1=True
     return configs
 
 
+def retrieval_selection(root, results):
+    """Freeze one new and one historical controller before measuring the transferred menu."""
+    folder = root / "r2/retrieval-focus"
+    rule = read(folder / "transfer-rule.json")
+    if results["dispatch"]["status"] != "COMPLETED" or rule["first_calls"] != 450:
+        raise ValueError("Natural screen or retrieval allowance differs")
+    selected = []
+    choices = {}
+    for family in (("abs_s", "adv_s", "adv_x"), ("DQ-R1", "PQ-A-R1")):
+        candidates = [name for name in family if name in results["actual_input_match"]]
+        if not candidates:
+            raise ValueError("No actual source-macro input measurement in a controller family")
+
+        def rank(name):
+            b = results["actual_input_match"][name]
+            quality = results["deployments"][name]["macro_range_points"][0]
+            delta = abs(b["relative_to_B1"])
+            return (0, -quality, delta, name) if b["within_5pct"] else (1, delta, -quality, name)
+
+        winner = min(candidates, key=rank)
+        selected.append(winner)
+        choices[winner] = dict(
+            arm=results["deployments"][winner]["arm"],
+            actual_input=results["actual_input_match"][winner],
+            quality_points=results["deployments"][winner]["macro_range_points"],
+        )
+    choice = dict(
+        methods=selected,
+        source=str(root / "r2/natural/primary/curve/results.json"),
+        frozen=choices,
+        first_calls=450,
+        rule=rule,
+    )
+    publish(folder / "deployment-selection.json", choice)
+    return selected
+
+
 def suite(root, study, seed):
     if study == "primary":
         if seed != 11:
@@ -63,6 +100,35 @@ def suite(root, study, seed):
         return "curve", "primary", arms(root), set()
     base = root / "r2"
     results = read(base / "natural/primary/curve/results.json")
+    if study == "retrieval":
+        if seed != 11:
+            raise ValueError("Initial retrieval transfer uses the registered seed11 arms")
+        folder = base / "retrieval-focus"
+        selected = retrieval_selection(root, results)
+        screen = read(folder / "screen.json")
+        cache = read(folder / "public-index/manifest.json")
+        originals = read(base / "calibration/primary/selected.json")["arms"]
+        names = {a["name"] for a in originals} - {"B1"}
+        if (
+            len(set(selected)) != 2
+            or len(selected) != 2
+            or not set(selected) <= names
+            or screen["results"]["hybrid"]["macro_top8_difference"] <= 0
+            or cache["changed"] != 0
+            or cache["verified_top32_rankings"] != 150
+        ):
+            raise ValueError("Retrieval transfer differs from measured coverage and frozen matrix")
+        binding = dict(
+            method="short_focus_phrase_gte_rrf_v1",
+            backbone=cache["model"]["backbone"],
+            index=str(folder / "public-index"),
+        )
+        return (
+            "curve",
+            "retrieval-f11",
+            [dict(a, retrieval=binding) for a in originals if a["name"] in {"B1", *selected}],
+            set(),
+        )
     choice = read(base / "development-selection.json")
     candidate, control = choice["candidate"], choice["trainable_control"]
     if (
@@ -171,11 +237,18 @@ def calibrate_cost(root, dataset, device, configs=None, tag="primary"):
         for arm in configs:
             train_sources_disjoint(arm, pop["tasks"])
             name = arm["name"]
-            penalties = [None] if arm["policy"] == "B1" else GRID
+            penalties = (
+                [None]
+                if arm["policy"] == "B1"
+                else [arm["utility_lambda"]]
+                if tag == "retrieval-f11"
+                else GRID
+            )
             policy, model = make_policy(dataset, arm, device)
             cached = CachedReadout(model) if model is not None else None
             if cached:
-                policy.policy = cached
+                menu = getattr(policy, "controller", policy)
+                menu.policy = cached
             samples = defaultdict(list)
             for item in pop["tasks"]:
                 path = dest / name / f"{item['task_id']}.json"
@@ -239,7 +312,10 @@ def calibrate_cost(root, dataset, device, configs=None, tag="primary"):
         publish(
             dest / "selected.json",
             dict(
-                grid=GRID,
+                grid=None if tag == "retrieval-f11" else GRID,
+                readout_rule="frozen_primary_lambda"
+                if tag == "retrieval-f11"
+                else "nearest_B1_input",
                 tolerance=0.05,
                 target=target,
                 table=table,
@@ -260,7 +336,7 @@ def evaluate(root, device, cohort="curve", tag="primary", exclude=()):
         raise ValueError("First natural comparison is the registered six-arm DEV150")
     if tag.startswith("tune-") and (n != 605 or len(configs) != (3 if tag == "tune-f11" else 2)):
         raise ValueError("Unexpected follow-up TUNE allowance")
-    if tag == "controls-f11" and (n != 150 or len(configs) != 3):
+    if tag in {"controls-f11", "retrieval-f11"} and (n != 150 or len(configs) != 3):
         raise ValueError("Unexpected DEV ablation allowance")
     return dispatch_development(
         base, pop, {arm["name"]: arm for arm in configs}, 11, device=device, runs_name="runs"
@@ -280,6 +356,11 @@ def source_workloads(path):
             "reader_output_tokens",
             "reader_material_tokens",
             "unique_source_chars",
+            "retrieval_wall_ms",
+            "retrieval_encoder_tokens",
+            "retrieval_padded_tokens",
+            "retrieval_encoded_focus_texts",
+            "retrieval_encoded_queries",
             "controller_gpu_ms",
             "episode_live_readout_ms",
         ):
@@ -560,6 +641,68 @@ def first_cycle_resources(root):
     publish(out / "resources.json", summary)
 
 
+def retrieval_transfer_result(root, base, results):
+    from diagnose_memory_control_v13_recall import admitted, task_evidence
+    from milai_lab.methods.dataset_control_states import full_objects
+    from milai_lab.methods.memory_control_dataset import MemoryControlDataset
+
+    out = root / "r2"
+    original = read(out / "natural/primary/curve/results.json")["deployments"]
+    roster = read(root / "rosters/curve-2048.json")
+    dataset = MemoryControlDataset(Path(roster["dataset_path"]))
+    packets = {}
+    paired = {}
+    for name, run in results.items():
+        if {k: v for k, v in run["arm"].items() if k != "retrieval"} != original[name]["arm"]:
+            raise ValueError("Retrieval transfer changed the frozen controller or readout")
+        paired[name] = paired_dev_contrast(run, original[name], 5000, dev_roster=roster)
+        _, packets[name] = input_result(Path(run["path"]))
+    coverage = defaultdict(lambda: defaultdict(Counter))
+    with closing(connect(dataset.path)) as db:
+        for spec in roster["tasks"]:
+            tid = spec["task_id"]
+            source = spec["dataset"]
+            task = db.execute(
+                "SELECT * FROM experiment_tasks WHERE id=? AND experiment_role='dev'", (tid,)
+            ).fetchone()
+            pool = CorpusPool(db, task["root_id"])
+            evidence = task_evidence(db, task, pool)
+            screen = read(out / "retrieval-focus/screen-tasks" / f"{tid}.json")
+            expected = screen["rankings"]["hybrid"][:8]
+            for name, all_packets in packets.items():
+                row = all_packets[tid]
+                if row.get("retrieved_focus_ids") != expected:
+                    raise ValueError(
+                        "Live transfer menu differs from the independently indexed public views"
+                    )
+                env = dataset.start_task(db, task, pool, expected, 2048)
+                env.state.action_history = []
+                env.replay(6, row["actual_cold_prefix"])
+                material = pool.normalized_delivery(env.ops.opened)
+                if env.plan_packet(material.evidence).packet != row["delivered_material"]:
+                    raise ValueError("Transfer action replay changed actual delivered material")
+                counts = coverage[name][source]
+                counts["verified_menus_and_deliveries"] += 1
+                if evidence.sets:
+                    counts["annotated"] += 1
+                    counts["reachable"] += admitted(pool, expected, evidence)
+                    spans = [span for vid in env.opened.values() for span in pool.views[vid].ranges]
+                    complete = full_objects(spans, pool, evidence.positive)
+                    counts["delivered_complete_set"] += any(g <= complete for g in evidence.sets)
+    index = out / "retrieval-focus/public-index"
+    publish(
+        base / "retrieval-transfer.json",
+        dict(
+            paired_quality_input_latency=paired,
+            annotation_coverage=coverage,
+            public_index=read(index / "manifest.json"),
+            index_bytes=sum(p.stat().st_size for p in index.iterdir() if p.is_file()),
+            timing_scope="Paired tasks across two successive balanced-order deployment windows",
+            new_training_labels=0,
+        ),
+    )
+
+
 def report_natural(root, cohort="curve", tag="primary"):
     base = root / "r2/natural" / tag / cohort
     runs = base / "runs"
@@ -589,6 +732,9 @@ def report_natural(root, cohort="curve", tag="primary"):
         pairs = [("adv_x", "adv_s"), ("adv_s", "abs_s"), ("adv_x", "abs_s")] + [
             (a, b) for a in ("adv_x", "adv_s", "abs_s") for b in ("DQ-R1", "PQ-A-R1", "B1")
         ]
+    elif tag == "retrieval-f11":
+        selected = read(root / "r2/retrieval-focus/deployment-selection.json")["methods"]
+        pairs = [(selected[0], selected[1]), (selected[0], "B1"), (selected[1], "B1")]
     else:
         selection = read(root / "r2/development-selection.json")
         pairs = [
@@ -611,6 +757,8 @@ def report_natural(root, cohort="curve", tag="primary"):
         ),
     )
 
+    if tag == "retrieval-f11":
+        retrieval_transfer_result(root, base, results)
     if tag == "primary" or tag == "controls-f11":
         from diagnose_memory_control_v13_recall import diagnose
 
