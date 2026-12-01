@@ -153,3 +153,43 @@ def test_generic_phrase_index_and_original_span_diversity():
     )
     assert diverse_prefix(pool, [8, 7, 5, 3], 3) == [8, 5, 3]
     assert diverse_prefix(pool, [8, 7, 5, 3], 4) == [8, 5, 3, 7]
+
+
+def test_legacy_history_restored_and_conflicting_prefix_rejected():
+    from milai_lab.runners.pretrained_control_train import restore_terminal_history
+
+    row = dict(task_id=7, root_state_id="7_search-read_2", online={"observation": {}})
+    assert restore_terminal_history(row)["online"]["observation"]["action_history"] == [
+        "search",
+        "read_2",
+    ]
+    row["online"]["observation"]["action_history"] = ["search", "read_1"]
+    with pytest.raises(ValueError, match="actual root prefix"):
+        restore_terminal_history(row)
+
+
+def test_fresh_public_task_preserves_frozen_options_and_rejects_missing_row():
+    import sqlite3
+
+    from milai_lab.datasets.memory_control_reader_task import released_reader_task
+    from milai_lab.methods.memory_control_dataset import MemoryControlDataset
+
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute(
+            "CREATE TABLE public_reader_tasks(task_id INTEGER,options TEXT,invalid_reason TEXT)"
+        )
+        db.execute("INSERT INTO public_reader_tasks VALUES(?, ?, NULL)", (7, '["first","second"]'))
+        dataset = MemoryControlDataset.__new__(MemoryControlDataset)
+        dataset.revision = {"option_seed": 11}
+        dataset.control_release = {"released": True}
+        dataset.confirm_only = True
+        row = {"dataset": "personamem_v2", "query": "choose", "experiment_role": "confirm"}
+        output = dataset.public_reader_task(db, row, 7, annotation={"correct_answer": "different"})
+        assert output == released_reader_task(db, row["dataset"], row["query"], 7)
+        assert output.options == ("first", "second")
+        with pytest.raises(ValueError, match="missing"):
+            dataset.public_reader_task(db, row, 8)
+    finally:
+        db.close()
