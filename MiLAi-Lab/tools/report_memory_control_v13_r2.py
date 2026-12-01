@@ -1012,6 +1012,40 @@ def report_natural(root, cohort="curve", tag="primary"):
                 left, right, read(root / "rosters/curve-2048.json"), repeats=5000, seed=20261201
             )
         publish(base / "candidate-repeat.json", result)
+        granularity = {}
+        for name in results:
+            _, records = input_result(runs / name)
+            stats = defaultdict(Counter)
+            for row in records.values():
+                counts = stats[row["dataset"]]
+                violations = 0
+                for step in row.get("control", {}).get("trace", []):
+                    actions = {a["id"]: a for a in step["actions"]}
+                    action = actions[step["selected"]]
+                    if action["kind"] != "READ":
+                        continue
+                    index = action["parameters"]["index"]
+                    higher = any(
+                        a["kind"] == "READ"
+                        and a["parameters"].get("index") == index
+                        and a["parameters"].get("expand_context")
+                        for a in actions.values()
+                    )
+                    expanded = bool(action["parameters"].get("expand_context"))
+                    counts["reads"] += 1
+                    counts["higher_available"] += int(higher)
+                    counts["higher_chosen"] += int(expanded)
+                    counts["lower_as_highest_legal"] += int(not higher and not expanded)
+                    violations += int(higher and not expanded)
+                counts["lower_when_higher_legal"] += violations
+                counts["tasks_with_lower_when_higher_legal"] += int(violations > 0)
+            if name.endswith("-highest") and any(
+                c["lower_when_higher_legal"] for c in stats.values()
+            ):
+                raise ValueError("A constrained transfer selected a nonmaximal legal read level")
+            granularity[name] = {source: dict(c) for source, c in stats.items()}
+        publish(base / "actual-granularity.json", dict(arms=granularity, reader_requests=0))
+
     if tag == "primary" or tag == "controls-f11":
         from diagnose_memory_control_v13_recall import diagnose
 
