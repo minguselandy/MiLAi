@@ -67,8 +67,11 @@ def render(root, template):
         c = controls["contrasts"].get(f"{left} vs {name}")
         effect = "reference"
         if c is not None:
-            low, high = c["quality_interval_95"]
-            effect = f"{-c['quality_delta_points']:+.2f} {interval([-high, -low])}"
+            bounds = c.get("quality_interval_95")
+            ci = [-bounds[1], -bounds[0]] if bounds is not None else None
+            delta = c.get("quality_delta_points")
+            estimate = f"{-delta:+.2f}" if delta is not None else "NA"
+            effect = f"{estimate} {interval(ci)}"
         control_rows.append(
             table_row(
                 name,
