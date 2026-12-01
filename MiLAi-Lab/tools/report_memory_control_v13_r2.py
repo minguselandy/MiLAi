@@ -854,6 +854,64 @@ def retrieval_transfer_result(root, base, results):
     )
 
 
+def outside_screen_result(root, results):
+    from evaluate_memory_control_v13_r1 import outside_screening_roster
+    from milai_lab.scorers.memory_control_episode_metrics import (
+        paired_comparison,
+        select_dev_records,
+    )
+    from report_memory_control_v13_deployment import packet_measurements
+
+    subset = outside_screening_roster(
+        read(root / "rosters/tune-2048.json"), read(root / "rosters/curve-2048.json")
+    )
+    choice = read(root / "r2/development-selection.json")
+    candidate = choice["candidate"]
+    arms = {}
+    contrasts = {}
+    for name, r in results.items():
+        path = Path(r["path"])
+        protocol, rows = input_result(path)
+        projected, selected = select_dev_records(protocol, rows, subset)
+        m = packet_measurements(
+            protocol["arm"], projected["population"], selected, r["policy_load_ms_per_attempt"]
+        )
+        arms[name] = {
+            k: m[k]
+            for k in (
+                "registered_tasks",
+                "registered_groups",
+                "native",
+                "macro_range_points",
+                "resources",
+            )
+        }
+        if name != candidate:
+            d = paired_comparison(
+                [Path(results[candidate]["path"])],
+                path,
+                repeats=5000,
+                seed=20261201,
+                dev_roster=subset,
+            )
+            contrasts[name] = {
+                k: d[k]
+                for k in (
+                    "quality_delta_points",
+                    "quality_interval_95",
+                    "reader_input_token_savings",
+                    "token_savings_interval_95",
+                    "source_strata",
+                )
+            }
+    return dict(
+        arms=arms,
+        paired_candidate_minus_control=contrasts,
+        scope="Intact development groups in full TUNE outside the primary DEV150 roster",
+        reader_requests_for_projection=0,
+    )
+
+
 def report_natural(root, cohort="curve", tag="primary"):
     base = root / "r2/natural" / tag / cohort
     runs = base / "runs"
@@ -927,6 +985,8 @@ def report_natural(root, cohort="curve", tag="primary"):
         ),
     )
 
+    if tag.startswith("tune-f"):
+        publish(base / "outside-dev150.json", outside_screen_result(root, results))
     if tag == "retrieval-f11":
         retrieval_transfer_result(root, base, results)
     if tag == "primary" or tag == "controls-f11":
@@ -1055,6 +1115,30 @@ def frozen_development(root):
             )
             if k in m
         }
+    from evaluate_memory_control_v13_r1 import outside_screening_roster
+
+    outside = outside_screening_roster(roster, read(root / "rosters/curve-2048.json"))
+    sensitivity = {}
+    for peer in (control, "B1"):
+        m = paired_comparison(
+            [Path(p) for p in families[candidate]["dev_runs"]],
+            [Path(p) for p in families[peer]["dev_runs"]],
+            dev_roster=outside,
+            repeats=5000,
+            seed=20261201,
+            primary_comparisons=2,
+        )
+        sensitivity[peer] = {
+            k: m[k]
+            for k in (
+                "quality_delta_points",
+                "quality_interval_95",
+                "seed_and_group_sensitivity",
+                "reader_input_token_savings",
+                "by_seed",
+            )
+            if k in m
+        }
     return dict(
         experiment="memory_control_v13_r2",
         root=str(root),
@@ -1063,6 +1147,7 @@ def frozen_development(root):
         families=families,
         method_contracts=identities,
         development_contrasts=contrasts,
+        development_outside_primary_groups=sensitivity,
         deployment_selection="quality-blind B1 macro input matching",
         lambda_grid=GRID,
         input_tolerance=0.05,

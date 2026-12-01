@@ -811,6 +811,7 @@ def conditional_curves(root):
     axes[0].legend(frameon=False)
     fig.suptitle("Held-out paired contexts · source-macro means · common λ = 0.05")
     fig.savefig(output / "paired-development.pdf")
+    fig.savefig(output / "paired-development.png",dpi=150)
     plt.close(fig)
 
     natural = read(directory / "natural/primary/curve/results.json")
@@ -854,7 +855,105 @@ def conditional_curves(root):
     axes[1].legend(fontsize=8, frameon=False, ncol=2)
     fig.suptitle("Natural DEV150 · measured deployments · shaded region is B1 input ±5%")
     fig.savefig(output / "natural-quality-cost.pdf")
+    fig.savefig(output / "natural-quality-cost.png", dpi=150)
     plt.close(fig)
+
+    transfer_path = directory / "natural/retrieval-f11/curve/retrieval-transfer.json"
+    if transfer_path.is_file():
+        screening = read(directory / "retrieval-focus/screen.json")["results"]["hybrid"]["sources"]
+        transfer = read(transfer_path)["paired_quality_input_latency"]
+        fig, axes = plt.subplots(1, 2, figsize=(10, 4), constrained_layout=True)
+        for i, (source, _) in enumerate(
+            (("musique_full", "MuSiQue"), ("qasper", "QASPER"), ("personamem_v2", "Persona"))
+        ):
+            hit = screening[source]["8"]
+            for offset, key, color in (
+                (-0.17, "original", "#7b878c"),
+                (0.17, "candidate", "#006280"),
+            ):
+                value = 100 * hit[key] / hit["annotated"]
+                axes[0].bar(
+                    i + offset,
+                    value,
+                    width=0.32,
+                    color=color,
+                    label=(("Original" if key == "original" else "Hybrid") if i == 0 else None),
+                )
+                axes[0].text(
+                    i + offset,
+                    value + 1.5,
+                    f"{hit[key]}/{hit['annotated']}",
+                    ha="center",
+                    fontsize=8,
+                )
+        axes[0].set(
+            xticks=[0, 1, 2],
+            xticklabels=["MuSiQue", "QASPER", "Persona"],
+            ylim=(0, 103),
+            ylabel="Annotated complete set reachable (%)",
+            title="Top 8, before material limits",
+        )
+        axes[0].legend(frameon=False, loc="upper left")
+        for i, m in enumerate(("B1", "adv_x", "PQ-A-R1")):
+            effect = transfer[m]["quality_delta_points"]
+            lo, hi = transfer[m]["quality_interval_95"]
+            axes[1].plot([lo, hi], [i, i], lw=2, color=colors[m])
+            axes[1].scatter(effect, i, color=colors[m], s=45)
+        axes[1].axvline(0, color="#666666", ls="--", lw=1)
+        axes[1].set(
+            yticks=[0, 1, 2],
+            yticklabels=["B1", "ADV-X", "PQ-A-R1"],
+            ylim=(-0.5, 2.5),
+            xlabel="Hybrid minus original (quality points)",
+            title="DEV150, paired group 95% intervals",
+        )
+        fig.suptitle("Frozen controllers and readouts on the transferred index")
+        for ext in ("pdf", "png"):
+            fig.savefig(output / ("retrieval-transfer." + ext), dpi=150)
+        plt.close(fig)
+
+    frozen = directory / "development-freeze.json"
+    if frozen.is_file():
+        freeze = read(frozen)
+        candidate = freeze["final"]
+        control = freeze["peers"]["same_backbone"]
+        estimates = []
+        for seed in (11, 29, 47):
+            dev = read(directory / f"natural/tune-f{seed}/tune/results.json")
+            effect = dev["contrasts"][f"{candidate} vs {control}"]
+            estimates.append(
+                (f"Fit {seed}", effect["quality_delta_points"], effect["quality_interval_95"])
+            )
+        pooled = freeze["development_contrasts"][control]
+        estimates.append(
+            (
+                "Three fits, group bootstrap",
+                pooled["quality_delta_points"],
+                pooled["quality_interval_95"],
+            )
+        )
+        estimates.append(
+            (
+                "Three fits, seed + group bootstrap",
+                pooled["quality_delta_points"],
+                pooled["seed_and_group_sensitivity"]["quality_interval_95"],
+            )
+        )
+        fig, axis = plt.subplots(figsize=(8, 3.7), constrained_layout=True)
+        for i, (_, q, ci) in enumerate(estimates):
+            if ci is not None:
+                axis.plot(ci, [i, i], lw=2, color="#006280")
+                axis.scatter(q, i, s=40, color="#006280")
+        axis.axvline(0, ls="--", color="#777777", lw=1)
+        axis.set(
+            yticks=list(range(len(estimates))),
+            yticklabels=[v[0] for v in estimates],
+            xlabel="Paired native macro quality difference (points)",
+            title=f"TUNE605 development · {candidate.upper()} minus {control.upper()}",
+        )
+        for ext in ("pdf", "png"):
+            fig.savefig(output / ("development-seed-contrasts." + ext), dpi=150)
+        plt.close(fig)
 
 
 if __name__ == "__main__":
