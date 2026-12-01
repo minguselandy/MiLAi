@@ -1310,6 +1310,47 @@ def supplement_missing(root, dataset, tag, cohort):
         )
 
 
+def transfer_source_effects(root):
+    from report_memory_control_v13_deployment import paired_musique_sufficiency
+
+    natural = root / "r2/natural"
+    original = read(natural / "primary/curve/results.json")["deployments"]
+    base = natural / "retrieval-f11/curve"
+    transferred = read(base / "results.json")["deployments"]
+    old_coverage = read(natural / "primary/curve/material-coverage.json")[
+        "measured_native_quality_by_delivery"
+    ]
+    new_coverage = read(base / "retrieval-transfer.json")["annotation_coverage"]
+    roster = read(root / "rosters/curve-2048.json")
+    effects = {}
+    for name, run in transferred.items():
+        before = original[name]
+        _, left = input_result(Path(run["path"]))
+        _, right = input_result(Path(before["path"]))
+        effects[name] = dict(
+            native_quality_and_delivery={
+                source: dict(
+                    delta_quality_points=(
+                        100 * (value["mean"] - before["native"][source]["mean"])
+                        if value["mean"] is not None
+                        and before["native"][source]["mean"] is not None
+                        else None
+                    ),
+                    original_delivered_complete=old_coverage[name][source]
+                    .get("delivered", {})
+                    .get("n", 0),
+                    transferred_delivered_complete=new_coverage[name][source].get(
+                        "delivered_complete_set", 0
+                    ),
+                    annotation_denominator=new_coverage[name][source]["annotated"],
+                )
+                for source, value in run["native"].items()
+            },
+            paired_musique_gate=paired_musique_sufficiency(left, right, roster),
+        )
+    publish(base / "source-effects.json", dict(arms=effects, reader_requests=0))
+
+
 def historical_tune_anchors(root):
     from milai_lab.scorers.memory_control_episode_metrics import paired_comparison
 
@@ -1652,6 +1693,8 @@ def close_accounts(root):
     from report_memory_control_v13_deployment import paired_musique_sufficiency
 
     multihop_support(root)
+    if (out / "natural/retrieval-f11/curve/retrieval-transfer.json").is_file():
+        transfer_source_effects(root)
     if (out / "development-selection.json").is_file():
         historical_tune_anchors(root)
     retained_models(root)
