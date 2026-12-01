@@ -236,3 +236,23 @@ def test_stage_mass_native_group_and_partial_batch():
     assert stage_pair_mass(roots, {"s": 1.0}, 1, 1, 11, 2)["kappa"] is None
     roots.epoch = lambda *_: [(0, "s", "g")]
     assert stage_pair_mass(roots, {"s": 1.0}, 1, 1, 11, 2)["status"] == "zero_reference_mass"
+
+
+def test_deployment_batch_option_preserves_the_checkpoint_default(monkeypatch):
+    pytest.importorskip("torch")
+    from types import SimpleNamespace
+
+    from milai_lab.methods.pretrained_control import PretrainedControl
+    from milai_lab.runners.memory_control_episode import make_policy
+
+    def load_checkpoint(*args, **kwargs):
+        return SimpleNamespace(limit=2048, encoder_batch_tokens=4096)
+
+    monkeypatch.setattr(PretrainedControl, "load", load_checkpoint)
+    arm = {"policy": "pretrained_checkpoint", "checkpoint": "existing", "utility_lambda": 0.0}
+    _, original = make_policy(None, arm, "cpu")
+    _, larger = make_policy(None, {**arm, "encoder_batch_tokens": 8192}, "cpu")
+    assert original.encoder_batch_tokens == 4096 and larger.encoder_batch_tokens == 8192
+    for invalid in (True, 2047, 4096.0):
+        with pytest.raises(ValueError, match="full sequence"):
+            make_policy(None, {**arm, "encoder_batch_tokens": invalid}, "cpu")
