@@ -121,8 +121,16 @@ def paired_dev(root, dataset):
         yield unit["unit_id"], unit["source"], unit["native_group"], unit["action"], views
 
 
-def historical_dev(root):
-    for path in sorted((root / "evidence-diagnostic/pairs").glob("*.json.gz")):
+def historical_dev(root, method=None):
+    if method:
+        registration = read(root / "r1/policy-a11-f11-12000/observed-context-reversals.json")
+        ids = sorted({c["task_id"] for c in registration["by_method"][method]["cases"]})
+        paths = [
+            root / f"r1/aligned-evidence/a11-{method}-12000/pairs" / f"{tid}.json.gz" for tid in ids
+        ]
+    else:
+        paths = sorted((root / "evidence-diagnostic/pairs").glob("*.json.gz"))
+    for path in paths:
         pair = read_gzip(path)
         yield (
             str(pair["task_id"]),
@@ -203,6 +211,8 @@ def checkpoint_diagnostics(root, model, dest):
     for kind, data in (
         ("paired_dev", paired_dev(root, None)),
         ("historical_dev", historical_dev(root)),
+        ("historical_reversals_DQ", historical_dev(root, "DQ")),
+        ("historical_reversals_PQA", historical_dev(root, "PQ-A")),
     ):
         records = []
         for key, source, group, action, views in data:
@@ -246,6 +256,8 @@ def checkpoint_diagnostics(root, model, dest):
             dict(
                 units=records,
                 metrics=summarize(records),
+                model_target="pi0-fixedcontext-4",
+                historical_continuation_mismatch=kind.startswith("historical_reversals"),
                 common_lambda=PENALTY,
                 new_reader_requests=0,
             ),

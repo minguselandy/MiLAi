@@ -334,6 +334,7 @@ def step(model, batch, weights, optimizer, scheduler, arm, seed, alpha, *, inspe
         cuda_backward_ms=gpu_marks[1].elapsed_time(gpu_marks[2]),
         cuda_optimizer_ms=gpu_marks[2].elapsed_time(gpu_marks[3]),
         peak_cuda_bytes=torch.cuda.max_memory_allocated(),
+        peak_cuda_reserved_bytes=torch.cuda.max_memory_reserved(),
         component_gradient_norms=report,
     )
 
@@ -387,6 +388,34 @@ def run_fit(root, dataset, arm, seed, device, profile, no_set, dest):
             torch.testing.assert_close(
                 torch.stack([q, f]).cpu(), torch.tensor(proof["scores"]), atol=0, rtol=0
             )
+        if profile and (root / "r2/collect-pilot/complete.json").is_file():
+            from milai_lab.runners.control_r2_diagnostics import checkpoint_diagnostics
+
+            with torch.random.fork_rng(devices=[model.device.index or 0]):
+                for name in ("DQ", "PQ-A"):
+                    baseline = (
+                        model
+                        if name == "DQ"
+                        else PretrainedControl.load(
+                            root / f"weights/round-models/a11-f11-{name}-6000/checkpoint",
+                            device=device,
+                        )
+                    )
+                    started = time.perf_counter()
+                    before = dict(baseline.counters)
+                    directory = root / "r2/frozen-diagnostics" / name
+                    if not (directory / "resources.json").is_file():
+                        checkpoint_diagnostics(root, baseline, directory)
+                        write_json(
+                            directory / "resources.json",
+                            dict(
+                                device=str(baseline.device),
+                                wall_s=time.perf_counter() - started,
+                                measured_gpu_ms=baseline.counters["forward_gpu_ms"]
+                                - before["forward_gpu_ms"],
+                            ),
+                        )
+                    del baseline
         model.initialize_r2(arm, no_set=no_set)
         with torch.inference_mode():
             after_q, after_f = model.score(proof["online"])

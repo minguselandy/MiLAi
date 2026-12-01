@@ -366,6 +366,10 @@ def first_cycle_resources(root):
             cuda_backward_s=sum(m["cuda_backward_ms"] for m in updates) / 1000,
             cuda_optimizer_s=sum(m["cuda_optimizer_ms"] for m in updates) / 1000,
             peak_allocated_bytes=max(m["peak_cuda_bytes"] for m in updates),
+            peak_reserved_bytes=max(
+                (m["peak_cuda_reserved_bytes"] for m in updates if "peak_cuda_reserved_bytes" in m),
+                default=None,
+            ),
             clip_active_updates=sum(m["clip_active"] for m in updates),
             device_window_hours=sum(w.get("wall_seconds", 0) for w in windows) / 3600,
             windows=windows,

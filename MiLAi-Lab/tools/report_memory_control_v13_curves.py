@@ -761,6 +761,102 @@ def paired_tune_curve(args):
     plt.close(fig)
 
 
+def conditional_curves(root):
+    """Render only measured checkpoints and actual, provider-metered natural operating points."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    directory = root / "r2"
+    output = directory / "figures"
+    output.mkdir(exist_ok=True)
+    colors = {
+        "abs_s": "#006280",
+        "adv_s": "#af4319",
+        "adv_x": "#563a91",
+        "DQ-R1": "#807011",
+        "PQ-A-R1": "#337657",
+        "B1": "#333333",
+    }
+    fig, axes = plt.subplots(1, 3, figsize=(11, 3.4), constrained_layout=True)
+    measures = [
+        ("quality_mae", "Local quality MAE"),
+        ("cross_mae", "Cross-state MAE"),
+        ("regret", "Measured-pair regret"),
+    ]
+    for arm in ("abs_s", "adv_s", "adv_x"):
+        rows = [
+            read(directory / f"fits/{arm}-f11/diagnostics/epoch-{e}/paired_dev.json")
+            for e in (2, 4, 6)
+        ]
+        for axis, (metric, label) in zip(axes, measures, strict=True):
+            points = []
+            for row in rows:
+                values = [src.get(metric, {}).get("mean") for src in row["metrics"].values()]
+                points.append(
+                    sum(values) / 3
+                    if len(values) == 3 and all(v is not None for v in values)
+                    else math.nan
+                )
+            axis.plot(
+                [2, 4, 6],
+                points,
+                marker="o",
+                label=arm.upper().replace("_", "-"),
+                color=colors[arm],
+            )
+            axis.set(xticks=[2, 4, 6], xlabel="Fit epoch", ylabel=label)
+            axis.grid(axis="y", alpha=0.2)
+    axes[0].legend(frameon=False)
+    fig.suptitle("Held-out paired contexts · source-macro means · common λ = 0.05")
+    fig.savefig(output / "paired-development.pdf")
+    plt.close(fig)
+
+    natural = read(directory / "natural/primary/curve/results.json")
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4.4), constrained_layout=True)
+    points = []
+    for arm, run in natural["deployments"].items():
+        match = natural["actual_input_match"].get(arm)
+        if not match:
+            continue
+        lower, upper = run["macro_range_points"]
+        if lower != upper:
+            continue
+        x = match["macro_mean_input"]
+        latency = run["resources"]["episode_live_readout_ms"]["p50"]
+        points.append([arm, x, lower, latency])
+    with (output / "natural-operating-points.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(
+            [
+                "method",
+                "macro_mean_input_tokens",
+                "native_macro_quality_points",
+                "steady_live_latency_p50_ms",
+            ]
+        )
+        writer.writerows(points)
+    target = natural["actual_input_match"].get("B1", {}).get("macro_mean_input")
+    if target:
+        for axis in axes:
+            axis.axvspan(target * 0.95, target * 1.05, color="#dce7e2", alpha=0.65, zorder=0)
+    for arm, x, quality, latency in points:
+        label = arm.upper().replace("_", "-")
+        for axis, y in zip(axes, (quality, latency), strict=True):
+            if y is not None:
+                axis.scatter(x, y, color=colors[arm], s=55, label=label, zorder=3)
+    for axis in axes:
+        axis.set_xlabel("Source-macro mean Reader input tokens")
+        axis.grid(axis="y", alpha=0.2)
+    axes[0].set_ylabel("Native macro quality (points)")
+    axes[1].set_ylabel("Steady end-to-end p50 (ms)")
+    axes[1].legend(fontsize=8, frameon=False, ncol=2)
+    fig.suptitle("Natural DEV150 · measured deployments · shaded region is B1 input ±5%")
+    fig.savefig(output / "natural-quality-cost.pdf")
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -794,11 +890,15 @@ if __name__ == "__main__":
     tune.add_argument("--policy", required=True)
     tune.add_argument("--baseline", required=True)
     tune.add_argument("--output", type=Path, required=True)
+    r2 = sub.add_parser("r2", help="Plot the measured R2 conditional and natural results")
+    r2.add_argument("--root",type=Path,required=True)
     opts = p.parse_args()
     if opts.cmd == "point":
         if not opts.qr and not opts.fits:
             p.error("A value-learning checkpoint must identify all constituent fits")
         point(opts)
+    elif opts.cmd == "r2":
+        conditional_curves(opts.root)
     elif opts.cmd == "paired-tune":
         paired_tune_curve(opts)
     else:
