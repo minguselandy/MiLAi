@@ -38,6 +38,7 @@ def control_sequences(
     diagnostic_evidence: dict[str, Any] | None = None,
     trace: list | None = None,
     no_set: bool = False,
+    retained: list | None = None,
 ):
     """Encode an object once for every offered level, and HANDOFF as its own object."""
     obs = online["observation"]
@@ -205,6 +206,11 @@ def control_sequences(
         state_ids = [
             token for ids, size in zip(shared, sizes[:-1], strict=True) for token in ids[:size]
         ]
+        if retained is not None:
+            names = [*(f[0] for f in fields), "Proposed object"]
+            retained.append({
+                name: ids[:size] for name, ids, size in zip(names, pieces, sizes, strict=True)
+            })
         if trace is not None:
             markers = tokenizer.build_inputs_with_special_tokens(
                 [-1001] * len(state_ids), [-1002] * sizes[-1]
