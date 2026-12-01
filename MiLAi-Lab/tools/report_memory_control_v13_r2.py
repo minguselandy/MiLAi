@@ -1605,6 +1605,59 @@ def retained_models(root):
     )
 
 
+def budget_audit(root, tag, cohort):
+    """Distinguish complete provider metering from a separately measured same-wire reference."""
+    out = root / "r2"
+    base = out / "natural" / tag / cohort
+    result = read(base / "results.json")
+
+    def complete_mean(columns):
+        observed = []
+        for c in columns.values():
+            item = c["resources"]["reader_input_tokens"]
+            if item["n"] != c["tasks"]:
+                return None
+            observed.append(item["total"] / item["n"])
+        return statistics.mean(observed)
+
+    actual = {name: complete_mean(columns) for name, columns in result["workloads"].items()}
+    reference = base
+    if "B1" not in result["workloads"]:
+        reference = out / ("natural/tune-f11/tune" if cohort == "tune" else "natural/primary/curve")
+    ref = complete_mean(read(reference / "results.json")["workloads"]["B1"])
+    sensitivity = None
+    if ref is None and reference == out / "natural/tune-f11/tune":
+        extra = out / "supplements/tune-f11/result.json"
+        if extra.is_file():
+            sensitivity = read(extra)["arms"]["B1"]["macro_reader_input"]
+
+    def relative(values, anchor):
+        return {
+            k: (v / anchor - 1.0 if v is not None and anchor else None) for k, v in values.items()
+        }
+
+    ratios = {}
+    choice = out / "development-selection.json"
+    if choice.exists():
+        s = read(choice)
+        left = actual.get(s["candidate"])
+        right = actual.get(s["trainable_control"])
+        if left is not None and right is not None:
+            ratios[s["candidate"] + " relative to " + s["trainable_control"]] = left / right - 1.0
+    return dict(
+        source_macro_mean_input=actual,
+        original_rule_reference=str(reference),
+        original_rule_mean=ref,
+        original_relative_to_rule=relative(actual, ref),
+        rule_mean_with_independent_missing_wire=sensitivity,
+        relative_to_supplemented_rule=relative(actual, sensitivity)
+        if sensitivity is not None
+        else {},
+        matched_trainable_comparison=ratios,
+        tolerance=0.05,
+    )
+
+
 def deployment_table(root):
     import csv
 
@@ -1710,6 +1763,7 @@ def close_accounts(root):
         if run["status"] != "COMPLETED":
             raise ValueError(f"Open natural dispatch {path.parent}")
         suite = path.parents[1]
+        publish(suite / "budget-audit.json", budget_audit(root, suite.parent.name, suite.name))
         population = read(suite / "registration/population.json")
         methods = [arm["name"] for arm in population["arms"]]
         baseline = (
