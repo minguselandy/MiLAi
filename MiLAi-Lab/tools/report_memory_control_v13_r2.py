@@ -1168,6 +1168,143 @@ def frozen_development(root):
     )
 
 
+def supplement_missing(root, dataset, tag, cohort):
+    from milai_lab.runners.control_policy_iteration import PreparedReaderRequest
+    from milai_lab.runners.control_r2_collection import IndependentReceipts
+    from milai_lab.scorers.memory_control_episode_metrics import _paired_metrics
+    from report_memory_control_v13_deployment import packet_measurements
+
+    out = root / "r2"
+    base = out / "natural" / tag / cohort
+    summary = read(base / "results.json")
+    if not tag.startswith("tune-f") or summary["dispatch"]["status"] != "COMPLETED":
+        raise ValueError("Missing-wire supplementation requires a closed full TUNE window")
+    dest = out / "supplements" / tag
+    with phase_unit(phase_directory(out), "evaluate"), closing(connect(dataset.path)) as db:
+        scoped = {
+            name: input_result(Path(run["path"])) for name, run in summary["deployments"].items()
+        }
+        missing = [
+            (name, tid)
+            for name, (_, rows) in scoped.items()
+            for tid, row in rows.items()
+            if row.get("status") == "reader_interrupted"
+            and not row.get("grade")
+            and row.get("reader_wire")
+        ]
+        bracket = read(out / "brackets/selection.json")["registered_first_calls"]
+        other = sum(
+            read(p)["max_reader_requests"]
+            for p in (out / "supplements").glob("*/registration.json")
+            if p.parent != dest
+        )
+        if len(missing) + other + bracket > 315:
+            raise ValueError("Supplement exceeds the remaining P3 reserve")
+        publish(
+            dest / "registration.json",
+            dict(
+                role="tune_fixed_wire_missing",
+                run=str(base),
+                tasks=missing,
+                max_reader_requests=len(missing),
+                originals_preserved=True,
+            ),
+        )
+        meter = IndependentReceipts(dest / "receipts", dataset, db)
+        for name, tid in missing:
+            old = scoped[name][1][tid]
+            task = db.execute(
+                "SELECT * FROM experiment_tasks WHERE id=? AND experiment_role='dev'", (tid,)
+            ).fetchone()
+            key = f"{name}-{tid}"
+            if task is None or (task["dataset"], task["native_group"]) != (
+                old["dataset"],
+                old["native_group"],
+            ):
+                raise ValueError("Supplement changed the native task")
+            if meter.path(key).exists():
+                new = read_gzip(meter.path(key))
+            else:
+                prepared = dict(
+                    status="ready",
+                    reader_wire=old["reader_wire"],
+                    capacity=old["capacity"],
+                    visible_source_aliases=old["visible_source_aliases"],
+                    source=old["dataset"],
+                    costs=dict(reader_material_tokens=old["costs"]["reader_material_tokens"]),
+                )
+                new = meter.measure_batch([PreparedReaderRequest(task, key)], [(prepared, True)])[0]
+            if new["reader_wire"] != old["reader_wire"]:
+                raise ValueError("Supplement changed the paid original wire")
+            # Only the independent QA/usage sensitivity overlays these fields in memory.
+            if new.get("grade"):
+                costs = {
+                    **old["costs"],
+                    **{k: new["costs"][k] for k in ("reader_input_tokens", "reader_output_tokens")},
+                }
+                scoped[name][1][tid] = {
+                    **old,
+                    "grade": new["grade"],
+                    "costs": costs,
+                    "status": new["status"],
+                    "reader_result": new["reader_result"],
+                }
+        arms = {}
+        for name, (proto, rows) in scoped.items():
+            v = packet_measurements(proto["arm"], proto["population"], rows, None)
+            arms[name] = dict(
+                native=v["native"],
+                macro_range_points=v["macro_range_points"],
+                macro_reader_input=statistics.mean(
+                    statistics.mean(
+                        row["costs"]["reader_input_tokens"]
+                        for row in rows.values()
+                        if row["dataset"] == source
+                    )
+                    for source in v["native"]
+                )
+                if all(row["costs"].get("reader_input_tokens") is not None for row in rows.values())
+                else None,
+            )
+        contrasts = {}
+        choice = read(out / "development-selection.json")
+        if "B1" in scoped:
+            for name in (choice["candidate"], choice["trainable_control"]):
+                proto, rows = scoped[name]
+                m = _paired_metrics(
+                    proto["population"],
+                    [rows],
+                    [scoped["B1"][1]],
+                    [proto["arm"]["seed"]],
+                    [None],
+                    repeats=5000,
+                    seed=20261201,
+                    primary_comparisons=1,
+                )
+                contrasts[name] = {
+                    k: m.get(k)
+                    for k in (
+                        "quality_delta_points",
+                        "quality_interval_95",
+                        "reader_input_token_savings",
+                        "token_savings_interval_95",
+                    )
+                }
+        paid = [read_gzip(p) for p in (dest / "receipts").glob("*.json.gz")]
+        publish(
+            dest / "result.json",
+            dict(
+                arms=arms,
+                against_B1=contrasts,
+                paid=sum(r["actual_requests"] or 0 for r in paid),
+                unknown=sum(r["actual_requests"] is None for r in paid),
+                succeeded=sum(bool(r.get("grade")) for r in paid),
+                scope=("Independent same-wire answer and usage sensitivity. "
+                       "Original firsts and latency are retained."),
+            ),
+        )
+
+
 def close_accounts(root):
     """Close the phase and project ledgers against distinct physical provider responses."""
     from report_memory_control_v13_project_cost import aggregate
@@ -1219,12 +1356,20 @@ def close_accounts(root):
             physical=run["known_reader_calls"], unknown=run["unknown_packet_charges"]
         )
 
+    for path in sorted((out / "supplements").glob("*/result.json")):
+        rec = read(path)
+        requests["missing-" + path.parent.name] = dict(physical=rec["paid"], unknown=rec["unknown"])
+
     def allocated(key):
         return requests[key]["physical"] + requests[key]["unknown"]
 
     p1 = allocated("collect-pilot")
     p2 = allocated("collect-main") + allocated("primary")
-    p3 = sum(allocated(k) for k in requests if k.startswith(("tune-f", "controls-f", "brackets-f")))
+    p3 = sum(
+        allocated(k)
+        for k in requests
+        if k.startswith(("tune-f", "controls-f", "brackets-f", "missing-"))
+    )
     transfer = allocated("retrieval-f11") if "retrieval-f11" in requests else 0
     if p1 > 960 or p2 > 3204 or p3 > 5000 or p1 + p2 + p3 > 9164 or transfer > 450:
         raise ValueError("A registered R2 Reader ceiling was exceeded")

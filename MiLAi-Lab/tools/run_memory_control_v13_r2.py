@@ -102,6 +102,7 @@ def main():
     parser.add_argument("--peer-arm", choices=("abs_s", "adv_s", "adv_x"))
     parser.add_argument("--no-set", action="store_true")
     parser.add_argument("--close-accounts", action="store_true")
+    parser.add_argument("--supplement-missing", action="store_true")
     parser.add_argument("--archive-intermediate", action="store_true")
     args = parser.parse_args()
     if args.stage in {"calibrate-cost", "evaluate"}:
@@ -250,6 +251,13 @@ def main():
             measure_calibration_workload(project, dataset, args.device)
             return
         cohort, tag, configs, exclude = suite(project, args.study, args.seed)
+        if args.supplement_missing:
+            if args.stage != "evaluate" or args.study != "tune":
+                parser.error("Target a closed TUNE evaluation to supplement an interrupted first")
+            from report_memory_control_v13_r2 import supplement_missing
+
+            supplement_missing(project, dataset, tag, cohort)
+            return
         if args.stage == "calibrate-cost":
             calibrate_cost(project, dataset, args.device, configs, tag)
         elif args.stage == "evaluate":

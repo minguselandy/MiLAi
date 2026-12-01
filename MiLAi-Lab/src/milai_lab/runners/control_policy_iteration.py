@@ -211,6 +211,13 @@ class TerminalJob:
     capture_transitions: bool = False
 
 
+@dataclass(frozen=True)
+class PreparedReaderRequest:
+    task: sqlite3.Row
+    key: str
+    capture_transitions: bool = False
+
+
 class Receipts:
     """Use the existing HTTP budget for actual charges. Persist each terminal measurement once."""
 
