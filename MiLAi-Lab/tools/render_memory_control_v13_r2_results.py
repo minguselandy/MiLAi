@@ -99,7 +99,11 @@ def render(root, template):
         return sum(v[key] for v in ablation_paths[f"{left} vs {left}-{method}"].values())
 
     natural_repeat = read(directory / "candidate-repeat.json")
+    snapshots = [d for fit in models.values() for d in fit["snapshots"].values()]
     fields = dict(
+        stored_gb=value(sum(s["payload_bytes"] for s in snapshots) / 1e9),
+        logical_gb=value(sum(s.get("logical_bytes", s["payload_bytes"]) for s in snapshots) / 1e9),
+        archived_snapshots=sum(s["format"] != "native" for s in snapshots),
         noset_changed=differences("NoSet", "deliveries_changed"),
         highest_changed=differences("highest", "deliveries_changed"),
         exact_repeat_wires=natural_repeat["same_wire_matches"],
