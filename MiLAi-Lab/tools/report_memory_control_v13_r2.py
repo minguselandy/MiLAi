@@ -339,7 +339,15 @@ def calibrate_cost(root, dataset, device, configs=None, tag="primary"):
                         if cached:
                             cached.penalty = penalty
                         packet = episode_before_reader(
-                            dataset, db, task, arm, policy, model, 2048, 11, pool=pool
+                            dataset,
+                            db,
+                            task,
+                            arm,
+                            policy,
+                            model,
+                            2048,
+                            (pop["seed"] + task["id"]) % (2**31 - 1),
+                            pool=pool,
                         )
                         if not packet.get("reader_wire"):
                             # An invalid native option set has no dispatched wire.
@@ -460,15 +468,30 @@ def evaluate(root, device, cohort="curve", tag="primary", exclude=()):
         raise ValueError("Unexpected DEV ablation allowance")
     if tag == "brackets-f11" and (n != 150 or not 1 <= len(configs) <= 2):
         raise ValueError("No additional budget deployment registered or wrong quota")
-    return dispatch_development(
-        base,
-        pop,
-        {arm["name"]: arm for arm in configs},
-        11,
-        device=device,
-        runs_name="runs",
-        allow_single=tag == "brackets-f11",
-    )
+    from milai_lab.datasets.memory_control_report import write_json
+    from milai_lab.methods.pretrained_control import deployment_weights
+
+    started = time.perf_counter()
+    checkpoints = [Path(a["checkpoint"]) for a in configs if a.get("checkpoint")]
+    with deployment_weights(checkpoints) as materialized:
+        if materialized:
+            write_json(
+                base / "weight-materialization" / f"{time.time_ns()}.json",
+                dict(
+                    checkpoint_bytes=materialized,
+                    wall_s=time.perf_counter() - started,
+                    scope="One-time lossless model restoration for this dispatch invocation",
+                ),
+            )
+        return dispatch_development(
+            base,
+            pop,
+            {arm["name"]: arm for arm in configs},
+            11,
+            device=device,
+            runs_name="runs",
+            allow_single=tag == "brackets-f11",
+        )
 
 
 def source_workloads(path):
@@ -969,7 +992,7 @@ def frozen_development(root):
                 semantics = "absolute_anchor" if method == "abs_s" else "signed_advantage"
                 if (
                     Path(arm["checkpoint"]) != cp
-                    or not (cp / "control.pt").is_file()
+                    or not ((cp / "control.pt").is_file() or (cp / "control.xor.json").is_file())
                     or arm["seed"] != seed
                     or contract["seed"] != seed
                     or contract["arm"] != method

@@ -77,6 +77,46 @@ def training_data(root, dataset, *, profile, no_set=False):
     if stages:
         rows.extend(load_rows(cache_inputs(root, files[d0_count:], "d1", no_set=no_set)))
 
+    if no_set:
+        masked = {r["root"]: r for r in rows}
+        checked = changed = 0
+        for tag in ("d0", "d1"):
+            with gzip.open(out / "cache" / (tag + "-replayed-history.jsonl.gz"), "rt") as stream:
+                for line in stream:
+                    original = json.loads(line)
+                    other = masked[original["root"]]
+                    if any(
+                        original[k] != other[k]
+                        for k in (
+                            "owners",
+                            "levels",
+                            "features",
+                            "ids",
+                            "anchor",
+                            "quality",
+                            "cost",
+                            "immediate",
+                            "unit",
+                            "pair_action",
+                        )
+                    ):
+                        raise ValueError("NoSet changed the structural decision or supervision")
+                    if list(map(len, original["sequences"])) != list(map(len, other["sequences"])):
+                        raise ValueError("NoSet redistributed the original token quotas")
+                    changed += original["sequences"] != other["sequences"]
+                    checked += 1
+        if checked != len(masked):
+            raise ValueError("NoSet lost an actual root")
+        publish(
+            out / "noset-input-audit.json",
+            dict(
+                checked_roots=checked,
+                changed_text_encodings=changed,
+                identical_sequence_lengths=True,
+                identical_legal_actions_features_targets=True,
+            ),
+        )
+
     # A partly observed unit keeps both real states together; a completely unobserved
     # unit remains in the source view and has no optimizer exposure.
     def supported(row):
@@ -603,7 +643,9 @@ def run_fit(root, dataset, arm, seed, device, profile, no_set, dest):
             if not cp.exists():
                 if last > update:
                     raise ValueError("Missing earlier retained checkpoint")
-                model.save(cp)
+                from milai_lab.runners.control_r2_storage import save_epoch
+
+                save_epoch(model, cp, parent / "control.pt", root, compact=seed != 11 or no_set)
             if last <= update:
                 with torch.random.fork_rng(devices=[model.device.index or 0]):
                     check = PretrainedControl.load(cp, device=device)

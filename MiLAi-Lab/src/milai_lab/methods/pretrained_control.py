@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import math
 from collections import Counter
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -23,6 +25,45 @@ from milai_lab.methods.control_numeric import (
 from milai_lab.methods.control_observation import control_input
 from milai_lab.methods.control_state_text import control_sequences
 from milai_lab.methods.memory_control import MemoryAction, MemoryControlState
+
+_MATERIALIZED = ContextVar("pretrained_control_materialized", default=None)
+
+
+@contextmanager
+def native_weight_file(directory):
+    native = directory / "control.pt"
+    overrides = _MATERIALIZED.get() or {}
+    if native.is_file() or not (directory / "control.xor.json").is_file():
+        yield native
+    elif directory.resolve() in overrides:
+        yield overrides[directory.resolve()]
+    else:
+        from milai_lab.harness.weight_delta_archive import restore_weight
+
+        metadata = directory / "control.xor.json"
+        record = json.loads(metadata.read_text())
+        workspace = Path(record.get("restore_workspace", directory.parent))
+        workspace.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix=".restore-control-", dir=workspace) as scratch:
+            yield restore_weight(metadata, Path(scratch) / "control.pt")
+
+
+@contextmanager
+def deployment_weights(directories):
+    """Unpack each archived frozen model once for the full, rotating serving window."""
+    with ExitStack() as files:
+        overrides = {}
+        for directory in dict.fromkeys(p.resolve() for p in directories):
+            if (
+                not (directory / "control.pt").is_file()
+                and (directory / "control.xor.json").is_file()
+            ):
+                overrides[directory] = files.enter_context(native_weight_file(directory))
+        token = _MATERIALIZED.set(overrides)
+        try:
+            yield {str(d): p.stat().st_size for d, p in overrides.items()}
+        finally:
+            _MATERIALIZED.reset(token)
 
 
 def current_delivery_index(actions):
@@ -235,9 +276,8 @@ class PretrainedControl(nn.Module):
             {k: v.detach().clone() for k, v in model.heads.state_dict().items()}
             if fresh_value_heads else None
         )
-        model.load_state_dict(
-            torch.load(directory / "control.pt", map_location="cpu", weights_only=True, mmap=True)
-        )
+        with native_weight_file(directory) as weight:
+            model.load_state_dict(torch.load(weight,map_location="cpu",weights_only=True,mmap=True))
         if initial_heads is not None:
             model.heads.load_state_dict(initial_heads)
         return model.eval()

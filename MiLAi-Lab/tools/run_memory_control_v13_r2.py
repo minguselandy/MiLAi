@@ -102,6 +102,7 @@ def main():
     parser.add_argument("--peer-arm", choices=("abs_s", "adv_s", "adv_x"))
     parser.add_argument("--no-set", action="store_true")
     parser.add_argument("--close-accounts", action="store_true")
+    parser.add_argument("--archive-intermediate", action="store_true")
     args = parser.parse_args()
     if args.stage in {"calibrate-cost", "evaluate"}:
         # Same CPU execution settings for all six primary arms and any retrieval transfer.
@@ -121,6 +122,13 @@ def main():
             project / "r2/natural-cpu.json",
             dict(torch_threads=4, openblas_threads=1, mkl_threads=4),
         )
+    if args.archive_intermediate:
+        if args.stage != "prepare":
+            parser.error("--archive-intermediate requires prepare")
+        from milai_lab.runners.control_r2_storage import compact_primary
+
+        compact_primary(project)
+        return
     if args.peer_arm:
         if args.stage != "fit":
             parser.error("--peer-arm requires fit")
