@@ -42,7 +42,9 @@ class ReaderTask:
         }
 
 
-def released_reader_task(db: sqlite3.Connection, source: str, query: str, task_id: int) -> ReaderTask:
+def released_reader_task(
+    db: sqlite3.Connection, source: str, query: str, task_id: int,
+) -> ReaderTask:
     """Read the already frozen option order used by the public Host and release builder."""
     saved = db.execute(
         "SELECT options,invalid_reason FROM public_reader_tasks WHERE task_id=?", (task_id,)
