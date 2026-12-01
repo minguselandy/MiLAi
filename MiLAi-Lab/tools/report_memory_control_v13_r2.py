@@ -329,6 +329,133 @@ def trajectory_contrasts(runs, methods, pairs):
     return out
 
 
+def mechanism_contrasts(root, epoch):
+    """Matched decision errors on paid held-out states. Keep the native-group unit intact."""
+    import numpy as np
+
+    out = root / "r2"
+    methods = {
+        a: out / f"fits/{a}-f11/diagnostics/epoch-{epoch}/paired_dev.json"
+        for a in ("abs_s", "adv_s", "adv_x")
+    }
+    methods.update({m: out / f"frozen-diagnostics/{m}/paired_dev.json" for m in ("DQ", "PQ-A")})
+    records = {
+        a: {u["unit"]: u for u in read(p)["units"]} for a, p in methods.items() if p.is_file()
+    }
+    comparisons = {}
+    for name, base in (
+        ("adv_s", "abs_s"),
+        ("adv_x", "adv_s"),
+        ("adv_x", "abs_s"),
+        *((a, b) for a in ("abs_s", "adv_s", "adv_x") for b in ("DQ", "PQ-A")),
+    ):
+        if name not in records or base not in records:
+            continue
+        left, right = records[name], records[base]
+        if set(left) != set(right):
+            raise ValueError("Mechanism models have different measured units")
+        axes = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+        for key, u in left.items():
+            v = right[key]
+            src, group = u["source"], u["group"]
+            for metric in (
+                "cross_mae",
+                "cross_sign_correct",
+                "both_reversal_correct",
+                "stable_both_correct",
+            ):
+                if u.get(metric) is not None and v.get(metric) is not None:
+                    axes[metric][src][group].append(u[metric] - v[metric])
+            for lstate, rstate in zip(u["states"], v["states"], strict=True):
+                if any(
+                    lstate[k] != rstate[k] for k in ("read_id", "net_gain", "quality_advantage")
+                ):
+                    raise ValueError("Different terminal labels in matched mechanism comparison")
+                for metric in ("quality_mae", "net_mae", "regret", "false_stop", "overread"):
+                    if lstate.get(metric) is not None and rstate.get(metric) is not None:
+                        axes[metric][src][group].append(lstate[metric] - rstate[metric])
+                axes["full_menu_action_changed"][src][group].append(
+                    int(lstate["full_menu_action"] != rstate["full_menu_action"])
+                )
+        by_metric = {}
+        for metric, slices in axes.items():
+            rng = np.random.default_rng(1201)
+            strata = {}
+            draws = []
+            for source, groups in sorted(slices.items()):
+                cohort_groups = sorted({u["group"] for u in left.values() if u["source"] == source})
+                blocks = np.array([[sum(groups[g]), len(groups[g])] for g in cohort_groups])
+
+                sampled = blocks[rng.integers(len(blocks), size=(5000, len(blocks)))].sum(1)
+                values = np.divide(
+                    sampled[:, 0],
+                    sampled[:, 1],
+                    out=np.full(len(sampled), np.nan),
+                    where=sampled[:, 1] != 0,
+                )
+                draws.append(values)
+                strata[source] = dict(
+                    n=int(blocks[:, 1].sum()),
+                    native_groups=len(blocks),
+                    mean=float(blocks[:, 0].sum() / blocks[:, 1].sum()),
+                    ci95=np.nanquantile(values, [0.025, 0.975]).tolist(),
+                    zero_denominator_draws=int(np.isnan(values).sum()),
+                )
+            by_metric[metric] = dict(
+                sources=strata,
+                macro=statistics.mean(s["mean"] for s in strata.values())
+                if len(strata) == 3
+                else None,
+                macro_ci95=np.nanquantile(np.mean(draws, axis=0), [0.025, 0.975]).tolist()
+                if len(strata) == 3
+                else None,
+            )
+        comparisons[f"{name} vs {base}"] = by_metric
+    errors = {}
+    ties = {}
+    for path in (out / "collect-pilot/dev/packs").glob("*.json.gz"):
+        state = read_gzip(path)
+        ids = [a["id"] for a in state["online"]["actions"]]
+        ties[path.name.removesuffix(".json.gz")] = ids.index(
+            state["candidate_action_id"]
+        ) < ids.index(state["anchor_action_id"])
+    for arm, pairs in records.items():
+        by_source = defaultdict(lambda: defaultdict(list))
+        for pair in pairs.values():
+            for i, state in enumerate(pair["states"]):
+                actual, pred, q, estimated_q = (
+                    state[k] for k in ("net_gain", "estimated_net", "quality_advantage", "estimate")
+                )
+                if actual is None:
+                    continue
+                # Both values are for the same paid action pair at common lambda=.05.
+                vals = by_source[pair["source"]]
+                vals["original_regret"].append(state["regret"])
+                # Resolve exact ties with the original, executable menu order.
+                for label, net in (
+                    ("observed_quality_regret", q - (estimated_q - pred)),
+                    ("observed_cost_regret", estimated_q - (q - actual)),
+                ):
+                    choose = net > 0 or (net == 0 and ties[f"{pair['unit']}-{i}"])
+                    vals[label].append(max(0.0, actual) - (actual if choose else 0.0))
+                vals["always_handoff_regret"].append(max(0.0, actual))
+                vals["always_read_regret"].append(max(0.0, -actual))
+                vals["quality_bias"].append(estimated_q - q)
+                vals["net_bias"].append(pred - actual)
+        errors[arm] = {
+            s: {k: dict(n=len(v), mean=statistics.mean(v)) for k, v in axes.items()}
+            for s, axes in by_source.items()
+        }
+    return dict(
+        epoch=epoch,
+        common_lambda=0.05,
+        paired_differences=comparisons,
+        observed_axis_replacement=errors,
+        scope="Paid two-action terminal feedback and common legal menus on independent DEV groups",
+        reader_requests=0,
+    )
+
+
 def first_cycle_resources(root):
     out = root / "r2"
     acquisition = {
@@ -466,6 +593,8 @@ def report_natural(root, cohort="curve", tag="primary"):
 
     if tag == "primary":
         first_cycle_resources(root)
+        for epoch in (2, 4, 6):
+            publish(root / "r2" / f"mechanism-epoch-{epoch}.json", mechanism_contrasts(root, epoch))
 
 
 def frozen_development(root):
