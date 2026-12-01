@@ -591,6 +591,18 @@ def report_natural(root, cohort="curve", tag="primary"):
         ),
     )
 
+    if tag == "primary" or tag == "controls-f11":
+        from diagnose_memory_control_v13_recall import diagnose
+
+        publish(
+            base / "material-coverage.json",
+            diagnose(
+                Path(pop["dataset_path"]),
+                root / "annotated-evidence-curve",
+                [runs / name for name in results],
+                allow_arm_schedule=True,
+            ),
+        )
     if tag == "primary":
         first_cycle_resources(root)
         for epoch in (2, 4, 6):

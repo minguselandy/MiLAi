@@ -27,6 +27,8 @@ def sources(root):
             ]
         if "receipts" in children:
             yield path, "collection"
+        if "repeat-receipts" in children:
+            yield path, "independent_repeat"
         if "protocol.json" in files and ("episodes" in children or "episode-archive.json" in files):
             yield path, "readout"
         children[:] = [
@@ -37,6 +39,7 @@ def sources(root):
             not in {
                 "packs",
                 "receipts",
+                "repeat-receipts",
                 "native-receipts",
                 "episodes",
                 "checkpoint",
@@ -180,7 +183,16 @@ def costs_by_purpose(root, runs, totals):
             training = config.get("continuation_mode") == "full_episode" and config.get(
                 "dataset_run"
             )
-            purpose = "collection/training_feedback" if training else "collection/unclassified"
+            if config.get("sampler") == "conditional" and config.get("split_role") in {
+                "train",
+                "dev",
+            }:
+                measurement = (
+                    "independent_repeat" if row["kind"] == "independent_repeat" else "primary"
+                )
+                purpose = f"collection/conditional_{config['split_role']}_{measurement}"
+            else:
+                purpose = "collection/training_feedback" if training else "collection/unclassified"
         elif (folder / "registration.json").is_file():
             role = read_json(folder / "registration.json").get("role")
             purpose = "collection/" + (role or "unclassified")
@@ -221,8 +233,8 @@ def aggregate(root):
 
     for directory, kind in sorted(sources(root)):
         counts = Counter()
-        if kind == "collection":
-            receipts = directory / "receipts"
+        if kind in {"collection", "independent_repeat"}:
+            receipts = directory / ("repeat-receipts" if kind=="independent_repeat" else "receipts")
             if not receipts.exists():
                 raise FileNotFoundError(receipts)
             for path in sorted(receipts.glob("*.json.gz")):

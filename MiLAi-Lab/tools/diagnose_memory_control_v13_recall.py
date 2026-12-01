@@ -59,7 +59,7 @@ def native_quality(source, packet, members, predictions):
     return musique_pair([g["native_metrics"] for g in grades])[QUALITY_AXES[source]]
 
 
-def diagnose(data, gold_run, arms):
+def diagnose(data, gold_run, arms, *, allow_arm_schedule=False):
     protocol, guide = input_result(gold_run)
     population = protocol["population"]
     if (
@@ -73,7 +73,23 @@ def diagnose(data, gold_run, arms):
         if json.loads((path / "run.json").read_text())["status"] != "COMPLETED":
             raise ValueError(f"Open readout at {path}")
         peer, results = input_result(path)
-        if peer["population"] != population or peer["arm"]["environment"] != "qrag_milai_v13":
+        same_population = peer["population"] == population
+        if allow_arm_schedule:
+            scheduling = {"arms", "v13_dispatch"}
+            same_population = {
+                k: v for k, v in peer["population"].items() if k not in scheduling
+            } == {k: v for k, v in population.items() if k not in scheduling}
+        if (
+            not same_population
+            or peer["arm"]["environment"] != "qrag_milai_v13"
+            or (
+                allow_arm_schedule
+                and (
+                    peer["arm"].get("deployment_scored_objects", 8) != 8
+                    or peer["comparison"] != protocol["comparison"]
+                )
+            )
+        ):
             raise ValueError("Incompatible evaluation scope")
         peers.append((peer["arm"]["name"], results))
 
