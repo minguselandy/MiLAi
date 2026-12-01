@@ -287,3 +287,71 @@ def noise_support(root):
         ),
     )
     return result
+
+
+def multihop_support(root):
+    """Retain strict MuSiQue terminal gates and later reads on the measured focal trajectories."""
+    out = root / "r2"
+    strata = defaultdict(lambda: defaultdict(Counter))
+    decisions = defaultdict(lambda: defaultdict(Counter))
+    diagnostics = {}
+    for name, path in {
+        **{
+            a: out / f"fits/{a}-f11/diagnostics/epoch-6/paired_dev.json"
+            for a in ("abs_s", "adv_s", "adv_x")
+        },
+        **{a: out / f"frozen-diagnostics/{a}/paired_dev.json" for a in ("DQ", "PQ-A")},
+    }.items():
+        diagnostics[name] = {
+            u["unit"]: u for u in read(path)["units"] if u["source"] == "musique_full"
+        }
+    for stage in ("collect-pilot", "collect-main"):
+        for u in read(out / stage / "complete.json")["units"]:
+            if u["source"] != "musique_full":
+                continue
+            for side in range(2):
+                row = read_gzip(
+                    out / stage / u["role"] / "packs" / f"{u['unit_id']}-{side}.json.gz"
+                )
+                obs = {o["first_action_id"]: o for o in row["outcomes"]}
+                h, a = obs[row["anchor_action_id"]], obs[row["candidate_action_id"]]
+                if not a["quality_observed"] or not h["quality_observed"]:
+                    strata[u["role"]]["unobserved"]["contexts"] += 1
+                    continue
+                hops = u["native_group"].split("hop")[0]
+                group = f"{hops}_hops,answerable={a['native_metrics']['gold_answerable']}"
+                c = strata[u["role"]][group]
+                c["contexts"] += 1
+                delta = a["reader_quality"] - h["reader_quality"]
+                c["positive_quality"] += delta > 0
+                c["negative_quality"] += delta < 0
+                c["quality_tie"] += delta == 0
+                later = sum(v.startswith(("read_", "context_")) for v in a["action_trace"][1:])
+                c["later_read_count"] += later
+                c["positive_quality_with_later_read"] += delta > 0 and later > 0
+                c["handoff_native_pair_gate_passes"] += int(
+                    h["pair_metrics"]["group_sufficiency"] == 1
+                )
+                c["read_native_pair_gate_passes"] += int(
+                    a["pair_metrics"]["group_sufficiency"] == 1
+                )
+                if u["role"] == "dev":
+                    for model, units in diagnostics.items():
+                        state = units[u["unit_id"]]["states"][side]
+                        m = decisions[model][group]
+                        if state["net_gain"] is not None and state["net_gain"] > 0:
+                            m["net_positive_opportunities"] += 1
+                            m["false_handoffs"] += int(not state["predicted_read"])
+                        elif state["net_gain"] is not None and state["net_gain"] < 0:
+                            m["net_negative_opportunities"] += 1
+                            m["overreads"] += int(state["predicted_read"])
+    publish(
+        out / "multihop-support.json",
+        dict(
+            measured_contexts=strata,
+            held_dev_binary_decisions=decisions,
+            scope=("Positive full-pi0 trajectories with later reads; the necessity of any single "
+                   "later read is unidentified."),
+            reader_requests=0,
+        ),
+    )

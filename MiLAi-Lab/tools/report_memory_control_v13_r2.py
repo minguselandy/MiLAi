@@ -1170,6 +1170,10 @@ def close_accounts(root):
     from report_memory_control_v13_project_cost import aggregate
 
     out = root / "r2"
+    from milai_lab.runners.control_r2_accounting import multihop_support
+    from report_memory_control_v13_deployment import paired_musique_sufficiency
+
+    multihop_support(root)
     requests = {}
     for stage in ("collect-pilot", "collect-main"):
         row = read(out / stage / "accounting.json")
@@ -1180,6 +1184,31 @@ def close_accounts(root):
         run = read(path)
         if run["status"] != "COMPLETED":
             raise ValueError(f"Open natural dispatch {path.parent}")
+        suite = path.parents[1]
+        population = read(suite / "registration/population.json")
+        methods = [arm["name"] for arm in population["arms"]]
+        baseline = (
+            path.parent / "B1"
+            if "B1" in methods
+            else out
+            / (
+                "natural/tune-f11/tune/runs/B1"
+                if population["v13_role"] == "tune"
+                else "natural/primary/curve/runs/B1"
+            )
+        )
+        _, baseline_packets = input_result(baseline)
+        sufficiency = {}
+        for name in methods:
+            if name != "B1":
+                _, packets = input_result(path.parent / name)
+                sufficiency[name] = paired_musique_sufficiency(
+                    packets, baseline_packets, population
+                )
+        publish(
+            suite / "musique-sufficiency.json",
+            dict(baseline_run=str(baseline), comparisons=sufficiency),
+        )
         tag = path.parents[2].name
         if tag in requests:
             raise ValueError("Duplicate stage billing identity")
