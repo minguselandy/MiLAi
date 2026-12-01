@@ -710,6 +710,9 @@ def first_cycle_resources(root):
     dp = out / "fits"
     for name in ("profile", "profile-replayed", "abs_s", "adv_s", "adv_x"):
         dest = dp / (name + "-f11")
+        if name == "profile" and not (dest / "complete.json").is_file():
+            # Fresh reproductions start directly with the corrected executable-history cache.
+            continue
         updates = [read(p) for p in sorted((dest / "updates").glob("*.json"))]
         done = read(dest / "complete.json")
         actual_steps = [
