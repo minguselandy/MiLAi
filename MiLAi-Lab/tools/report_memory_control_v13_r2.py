@@ -1776,6 +1776,7 @@ def close_accounts(root):
 
     out = root / "r2"
     from milai_lab.runners.control_r2_accounting import multihop_support
+    from milai_lab.runners.control_r2_diagnostics import three_fit_mechanism
     from report_memory_control_v13_deployment import paired_musique_sufficiency
 
     multihop_support(root)
@@ -1783,6 +1784,7 @@ def close_accounts(root):
         transfer_source_effects(root)
     if (out / "development-selection.json").is_file():
         historical_tune_anchors(root)
+        three_fit_mechanism(root)
     retained_models(root)
     deployment_table(root)
     requests = {}

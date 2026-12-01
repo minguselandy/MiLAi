@@ -16,10 +16,10 @@ def value(number, digits=2):
     return "NA" if number is None else f"{number:.{digits}f}"
 
 
-def interval(bounds):
+def interval(bounds, digits=2):
     if bounds is None or None in bounds:
         return "NA"
-    return f"[{bounds[0]:+.2f}, {bounds[1]:+.2f}]"
+    return f"[{bounds[0]:+.{digits}f}, {bounds[1]:+.{digits}f}]"
 
 
 def quality(model):
@@ -92,7 +92,12 @@ def render(root, template):
     ci = full.get("quality_interval_95")
     joint = full.get("seed_and_group_sensitivity", {}).get("quality_interval_95")
     sensitivity = freeze["independent_supplement_sensitivity"]["contrasts"]["B1"]
+    mechanism = read(out / "mechanism-three-seed.json")["metrics"]
     fields = dict(
+        cross_effect=f"{mechanism['cross_mae']['macro']:+.5f}",
+        cross_joint=interval(mechanism["cross_mae"]["fit_and_native_group_95"], 5),
+        regret_effect=f"{mechanism['regret']['macro']:+.5f}",
+        regret_joint=interval(mechanism["regret"]["fit_and_native_group_95"], 5),
         fits=len(models),
         snapshots=sum(len(v["snapshots"]) for v in models.values()),
         fit_rows="\n".join(fit_rows),

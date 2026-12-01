@@ -262,3 +262,106 @@ def checkpoint_diagnostics(root, model, dest):
                 new_reader_requests=0,
             ),
         )
+
+
+def three_fit_mechanism(root):
+    """Resample the same held-out native groups and optionally the three matched fitting seeds."""
+    out = root / "r2"
+    selection = read(out / "development-selection.json")
+    methods = (selection["candidate"], selection["trainable_control"])
+    seeds = selection["fit_seeds"]
+    clusters = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+    for index, seed in enumerate(seeds):
+        measured = [
+            {
+                u["unit"]: u
+                for u in read(out / f"fits/{arm}-f{seed}/diagnostics/epoch-6/paired_dev.json")[
+                    "units"
+                ]
+            }
+            for arm in methods
+        ]
+        if set(measured[0]) != set(measured[1]):
+            raise ValueError("Paired evaluation units differ")
+        for key, left in measured[0].items():
+            right = measured[1][key]
+            source, group = left["source"], left["group"]
+            differences = defaultdict(list)
+            for metric in (
+                "cross_mae",
+                "cross_sign_correct",
+                "both_reversal_correct",
+                "stable_both_correct",
+            ):
+                if left.get(metric) is not None and right.get(metric) is not None:
+                    differences[metric].append(left[metric] - right[metric])
+            for a, b in zip(left["states"], right["states"], strict=True):
+                if (a["net_gain"], a["quality_advantage"], a["read_id"]) != (
+                    b["net_gain"],
+                    b["quality_advantage"],
+                    b["read_id"],
+                ):
+                    raise ValueError("Mechanism deployment changed native outcomes")
+                for metric in ("quality_mae", "net_mae", "regret", "false_stop", "overread"):
+                    if a.get(metric) is not None and b.get(metric) is not None:
+                        differences[metric].append(a[metric] - b[metric])
+            for metric, values in differences.items():
+                aff = clusters[metric][source][group]
+                if not aff:
+                    aff.extend([] for _ in seeds)
+                aff[index].extend(values)
+    all_groups = defaultdict(set)
+    for u in measured[0].values():
+        all_groups[u["source"]].add(u["group"])
+    result = {}
+    for metric, sources in clusters.items():
+        rng = np.random.default_rng(1201)
+        source_draws = []
+        points = []
+        observed = {}
+        for source, groups in sorted(sources.items()):
+            values = [groups.get(g, [[] for _ in seeds]) for g in sorted(all_groups[source])]
+            if any(len({len(se) for se in g}) != 1 for g in values):
+                raise ValueError("Unequal observation support across fitting seeds")
+            sums = np.array([[sum(se) for se in g] for g in values])
+            counts = np.array([len(g[0]) for g in values])
+            ix = rng.integers(len(values), size=(5000, len(values)))
+            denom = counts[ix].sum(axis=1)[:, None]
+            draws = np.divide(
+                sums[ix].sum(axis=1),
+                denom,
+                out=np.full((5000, len(seeds)), np.nan),
+                where=denom != 0,
+            )
+            source_draws.append(draws)
+            points.append(sums.sum(axis=0) / counts.sum())
+            observed[source] = dict(opportunities=int(counts.sum()), cohort_groups=len(values))
+        macro = np.mean(points, axis=0)
+        draws = np.mean(source_draws, axis=0)
+        sample = rng.integers(len(seeds), size=draws.shape)
+        both = np.take_along_axis(draws, sample, axis=1).mean(axis=1)
+        complete = len(points) == len(all_groups)
+        result[metric] = dict(
+            source_support=observed,
+            per_fit=dict(zip(map(str, seeds), macro.tolist(), strict=True)) if complete else None,
+            empty_source_strata=sorted(set(all_groups) - set(sources)),
+            macro=float(macro.mean()) if complete else None,
+            native_group_95=np.nanquantile(draws.mean(axis=1), [0.025, 0.975]).tolist()
+            if complete
+            else None,
+            fit_and_native_group_95=np.nanquantile(both, [0.025, 0.975]).tolist()
+            if complete
+            else None,
+        )
+    publish(
+        out / "mechanism-three-seed.json",
+        dict(
+            candidate=methods[0],
+            control=methods[1],
+            local_net_lambda=PENALTY,
+            fit_seeds=seeds,
+            native_groups=sum(map(len, all_groups.values())),
+            metrics=result,
+            reader_requests=0,
+        ),
+    )
