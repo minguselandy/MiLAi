@@ -21,6 +21,7 @@ from milai_lab.datasets.memory_control_store import connect
 from milai_lab.methods.pretrained_control import PretrainedControl
 from milai_lab.methods.pretrained_objective import r2_batch_terms
 from milai_lab.runners.control_policy_iteration import read_gzip
+from milai_lab.runners.control_r2_accounting import conditional_data_summary
 from milai_lab.runners.control_r2_inputs import cache_inputs
 from milai_lab.runners.control_r2_pool import (
     compatible_target,
@@ -47,6 +48,8 @@ def training_data(root, dataset, *, profile, no_set=False):
     final = out / "collect-main/complete.json"
     if not profile and not final.is_file():
         raise ValueError("The full registered TRAIN collection has not finished")
+    if not profile:
+        conditional_data_summary(root)
     folders = d0_paths(root)
     stages = ["collect-pilot", "collect-main"] if not profile else []
     for stage in stages:

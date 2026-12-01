@@ -157,3 +157,49 @@ def account_stage(root, name):
     )
     publish(base / "accounting.json", report)
     return report
+
+
+def conditional_data_summary(root):
+    out = root / "r2"
+    stages = [read(out / name / "complete.json") for name in ("collect-pilot", "collect-main")]
+    units = [u for stage in stages for u in stage["units"]]
+    train = [u for u in units if u["role"] == "train"]
+    dev = [u for u in units if u["role"] == "dev"]
+    training_groups = {(u["source"], u["native_group"]) for u in train}
+    dev_groups = {(u["source"], u["native_group"]) for u in dev}
+    if training_groups & dev_groups or len({u["task_id"] for u in train}) != len(train):
+        raise ValueError("Training conditional task duplication or DEV group overlap")
+    summary = {}
+    for name, rows, requested in (("train", train, 160), ("dev", dev, 16)):
+        sources = {}
+        for source in ("musique_full", "qasper", "personamem_v2"):
+            subset = [u for u in rows if u["source"] == source]
+            groups = Counter(u["native_group"] for u in subset)
+            limit = (3 if source == "personamem_v2" else 2) if name == "train" else 1
+            if len(subset) > requested or any(n > limit for n in groups.values()):
+                raise ValueError("Conditional unit/group allocation exceeded")
+            fam = Counter(u["family"] for u in subset)
+            if len(subset) == 160 and fam != {
+                "natural": 64,
+                "complementary": 64,
+                "sufficiency": 32,
+            }:
+                raise ValueError("Complete training cohort changed proposal proportions")
+            sources[source] = dict(
+                units=len(subset),
+                complete=sum(u["complete"] for u in subset),
+                distinct_groups=len(groups),
+                group_multiplicity={str(k): v for k, v in Counter(groups.values()).items()},
+                requested=requested,
+                unfilled=requested - len(subset),
+                proposals=dict(fam),
+                exact_step_and_budget_match=sum(
+                    len(u["prefixes"][0]) == len(u["prefixes"][1])
+                    and u["remaining"][0] == u["remaining"][1]
+                    for u in subset
+                ),
+                nonzero_quality_differences=sum(u["difference"] not in (None, 0) for u in subset),
+            )
+        summary[name] = sources
+    publish(out / "conditional-data.json", summary)
+    return summary
