@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 
@@ -96,6 +97,7 @@ def control_sequences(
         ("Candidate menu", list(previews.values()), 7),
     ]
 
+    original_fields = fields.copy() if no_set else fields
     if no_set:
         for idx, key in ((2, "observed_evidence"), (3, "visible_evidence")):
             name, _, quota = fields[idx]
@@ -103,7 +105,15 @@ def control_sequences(
             fields[idx] = (
                 name,
                 evidence_text(
-                    [{"label": f"e{i}", "evidence": []} for i, _ in enumerate(obs.get(key) or [])]
+                    [
+                        {
+                            "label": item["label"]
+                            if re.fullmatch(r"e[0-9]+", str(item.get("label")))
+                            else f"e{i}",
+                            "evidence": [],
+                        }
+                        for i, item in enumerate(obs.get(key) or [])
+                    ]
                 ),
                 quota,
             )
@@ -114,9 +124,27 @@ def control_sequences(
             if last.get(k) in allowed:
                 structural[k] = last[k]
         action = last.get("action") or {}
-        structural["action"] = {key: action.get(key) for key in ("id", "kind")}
+        if last.get("scope") == "captured visible pool, not a sufficiency judgment":
+            structural["scope"] = last["scope"]
+        if action:
+            public_action = {key: action[key] for key in ("id", "kind") if key in action}
+            target = action.get("target", "")
+            if target == "original request" or re.fullmatch(
+                r"candidate [0-9]+(?: context)?", target
+            ):
+                public_action["target"] = target
+            public_action["parameters"] = {
+                k: v
+                for k, v in action.get("parameters", {}).items()
+                if k in {"index", "limit", "expand_context"} and type(v) in (bool, int)
+            }
+            structural["action"] = public_action
         operation_history = obs.get("action_history", []) if history else []
-        fields[4] = ("Prior operations", {"history": operation_history, "last": structural}, 6)
+        fields[4] = (
+            fields[4][0],
+            {"history": operation_history, "last": structural} if history else structural,
+            6,
+        )
 
     def encode(name, value):
         return tokenizer.encode(
@@ -127,6 +155,17 @@ def control_sequences(
         )
 
     shared = [encode(name, value) for name, value, _ in fields]
+    if no_set:
+        neutral = getattr(tokenizer, "mask_token_id", None)
+        if neutral is None:
+            neutral = tokenizer.encode(
+                "MASK", add_special_tokens=False, truncation=True, max_length=1
+            )[0]
+        for index in (2, 3, 4):
+            name, value, _ = original_fields[index]
+            original_length = len(encode(name, value))
+            public = shared[index][:original_length]
+            shared[index] = public + [neutral] * (original_length - len(public))
     if diagnostic_evidence is not None:
         # Hold each evidence field's token quota fixed while exchanging the material of
         # two independently executed branches. The Host and the Reader still see the original.
@@ -172,7 +211,7 @@ def control_sequences(
             )
             offset = markers.index(-1001)
             spans = {}
-            public_fields = [(name, value) for name, value, _ in fields] + [
+            public_fields = [(name, value) for name, value, _ in original_fields] + [
                 ("Proposed object", preview)
             ]
             for k, ((name, value), size) in enumerate(zip(public_fields, sizes, strict=True)):

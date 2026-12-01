@@ -129,9 +129,13 @@ def test_legal_roles_quotas_and_shared_levels():
     online["observation"]["last_result"]["body"] = "previous_body_copy"
     ablated, no_set_owners, no_set_levels = control_sequences(Tokens(), online, 128, no_set=True)
     assert (no_set_owners, no_set_levels) == (owners, levels)
+    original_with_last, _, _ = control_sequences(Tokens(), online, 128)
+    assert list(map(len, ablated)) == list(map(len, original_with_last))
     ablated_text = " ".join(ablated[0])
-    assert all(word not in ablated_text for word in
-               ("previous_body_copy", "controller_only", "public", "hidden_sentinel"))
+    assert all(
+        word not in ablated_text
+        for word in ("previous_body_copy", "controller_only", "public", "hidden_sentinel")
+    )
     assert "search" in ablated_text and "unique_candidate" in ablated_text
     text = " ".join(ids[0])
     assert "unique_candidate" in text and "hidden_sentinel" not in text
