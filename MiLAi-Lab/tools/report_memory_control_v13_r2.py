@@ -7,6 +7,7 @@ import statistics
 from collections import Counter, defaultdict
 from contextlib import closing
 from itertools import pairwise
+from pathlib import Path
 
 import torch
 
@@ -465,3 +466,133 @@ def report_natural(root, cohort="curve", tag="primary"):
 
     if tag == "primary":
         first_cycle_resources(root)
+
+
+def frozen_development(root):
+    """Build a seven-deployment specification only from completed natural TUNE fits."""
+    from milai_lab.scorers.memory_control_episode_metrics import paired_comparison
+
+    out = root / "r2"
+    choice = read(out / "development-selection.json")
+    candidate, control = choice["candidate"], choice["trainable_control"]
+    if (
+        choice.get("conditional_controls")
+        and not (out / "natural/controls-f11/curve/results.json").is_file()
+    ):
+        raise ValueError("The registered NoSet and granularity comparisons are still open")
+    roster = read(root / "rosters/tune-2048.json")
+    families = {name: dict(arms=[], dev_runs=[]) for name in (candidate, control, "B1")}
+    identities = {}
+    for seed in (11, 29, 47):
+        tag = f"tune-f{seed}"
+        suite_path = out / "natural" / tag / "tune"
+        results = read(suite_path / "results.json")
+        if results["dispatch"]["status"] != "COMPLETED":
+            raise ValueError("Freeze requires complete natural TUNE evaluation")
+        calib = read(out / "calibration" / tag / "selected.json")
+        if calib["grid"] != GRID or calib["reader_requests"] != 0:
+            raise ValueError("Cost operating points must precede natural quality readings")
+        registered = {a["name"]: a for a in calib["arms"]}
+        for method in (candidate, control, "B1") if seed == 11 else (candidate, control):
+            run = suite_path / "runs" / method
+            proto = read(run / "protocol.json")
+            arm = proto["arm"]
+            if (
+                read(run / "run.json")["status"] != "COMPLETED"
+                or arm != registered[method]
+                or proto["population"]["tasks"] != roster["tasks"]
+                or len(roster["tasks"]) != 605
+            ):
+                raise ValueError("Natural family or TUNE task allocation changed")
+            if method != "B1":
+                cp = out / "fits" / f"{method}-f{seed}" / "epoch-6"
+                contract = read(cp.parent / "run.json")["contract"]
+                semantics = "absolute_anchor" if method == "abs_s" else "signed_advantage"
+                if (
+                    Path(arm["checkpoint"]) != cp
+                    or not (cp / "control.pt").is_file()
+                    or arm["seed"] != seed
+                    or contract["seed"] != seed
+                    or contract["arm"] != method
+                    or contract["epochs"] != 6
+                    or contract["root_batch"] != 32
+                    or contract["profile"]
+                    or contract["no_set"]
+                    or contract["quality_semantics"] != semantics
+                    or read(cp / "controller.json")["quality_semantics"] != semantics
+                    or contract["target"]["schema"] != "compatible_pool_target.v1"
+                    or contract["anchor_rule"] != "current_delivery"
+                ):
+                    raise ValueError(
+                        "The R2 frozen deployment differs from its seed-specific full fit"
+                    )
+                recipe = {
+                    k: contract[k]
+                    for k in (
+                        "input_protocol",
+                        "anchor_rule",
+                        "quality_semantics",
+                        "root_count",
+                        "source_weights",
+                        "alpha_advantage",
+                        "alpha_cross",
+                        "lr",
+                        "epochs",
+                        "sequence_limit",
+                        "root_batch",
+                        "trainable_parameters",
+                        "total_updates",
+                    )
+                }
+                recipe["target"] = {k: v for k, v in contract["target"].items() if k != "parent"}
+                if identities.setdefault(method, recipe) != recipe:
+                    raise ValueError("Fitting seeds changed the R2 method or TRAIN data")
+                arm = dict(arm, name=f"{method}-f{seed}")
+            families[method]["arms"].append(arm)
+            families[method]["dev_runs"].append(str(run))
+    contrasts = {}
+    for peer in (control, "B1"):
+        m = paired_comparison(
+            [Path(p) for p in families[candidate]["dev_runs"]],
+            [Path(p) for p in families[peer]["dev_runs"]],
+            dev_roster=roster,
+            repeats=5000,
+            seed=20261201,
+            primary_comparisons=2,
+        )
+        contrasts[peer] = {
+            k: m[k]
+            for k in (
+                "quality_delta_points",
+                "quality_interval_95",
+                "seed_and_group_sensitivity",
+                "source_strata",
+                "reader_input_token_savings",
+                "token_savings_interval_95",
+                "by_seed",
+            )
+            if k in m
+        }
+    return dict(
+        experiment="memory_control_v13_r2",
+        root=str(root),
+        final=candidate,
+        peers=dict(same_backbone=control, practical="B1"),
+        families=families,
+        method_contracts=identities,
+        development_contrasts=contrasts,
+        deployment_selection="quality-blind B1 macro input matching",
+        lambda_grid=GRID,
+        input_tolerance=0.05,
+        primary="native_macro_quality_superiority_at_similar_reader_input",
+        comparisons=2,
+        one_sided_family_alpha=0.025,
+        target_effect_points=1.0,
+        shared_collection_across_fits=True,
+        d0_acquisition_seed=11,
+        d1_collection_records=[
+            str(out / stage / "complete.json") for stage in ("collect-pilot", "collect-main")
+        ],
+        fit_seeds=[11, 29, 47],
+        new_confirmation_scores_read=0,
+    )

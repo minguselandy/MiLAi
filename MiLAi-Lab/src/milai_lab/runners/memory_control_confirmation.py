@@ -30,10 +30,11 @@ class InsufficientDevGroups(ValueError):
 
 def confirmation_capacity(
     data: Path, target_tasks: int | None, seed: int, exposure_runs: list[Path],
+    *, excluded_groups=(),
 ) -> dict[str, Any]:
     if target_tasks is not None and target_tasks <= 0:
         raise ValueError("Provide a positive confirmation capacity target")
-    exposed: set[tuple[str, str]] = set()
+    exposed: set[tuple[str, str]] = set(excluded_groups)
     for path in exposure_runs:
         protocol = read_json(path / "protocol.json")
         population = protocol["population"]

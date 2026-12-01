@@ -776,3 +776,49 @@ def test_r1_transfers_rotate_budgets_and_levels_without_rebuying_anchor(tmp_path
         "R3_only_minus_R2",
         "highest_available_minus_lowest_available",
     }
+
+
+def test_r2_native_group_exclusion_precedes_fresh_labels(tmp_path, native_fixture):
+    tool, pop, _, _ = native_fixture
+    fresh, role, packet = fresh_fixture(tool, tmp_path, pop)
+    cap = tool.checked_capacity(
+        fresh, role, packet, None, 11, excluded_groups={("qasper", "fresh-a")}
+    )
+    assert [g["native_group"] for g in cap["selected_groups"]["qasper"]] == ["fresh-b"]
+    with pytest.raises(ValueError, match="lacks a native source"):
+        tool.checked_capacity(
+            fresh,
+            role,
+            packet,
+            None,
+            11,
+            excluded_groups={("qasper", "fresh-a"), ("qasper", "fresh-b")},
+        )
+
+
+def test_r2_two_quality_comparisons_require_measured_input_match(tmp_path, native_fixture):
+    tool, pop, _, _ = native_fixture
+    args = SimpleNamespace(registration=tmp_path, runs=tmp_path, output=tmp_path / "result.json")
+    reg = tool.read(tmp_path / "registration.json")
+    reg.update(
+        experiment="memory_control_v13_r2",
+        input_tolerance=0.05,
+        primary_definitions={"same_backbone": "quality", "practical": "quality"},
+    )
+    tool.save(tmp_path / "registration.json", reg)
+    for arm in pop["arms"]:
+        for path in (tmp_path / arm["name"] / "episodes").glob("*.json"):
+            row = tool.read(path)
+            row["costs"]["reader_input_tokens"] = 100
+            tool.save(path, row)
+    tool.readout(args)
+    result = tool.read(args.output)
+    assert result["findings"] == {"same_backbone": "supported", "practical": "supported"}
+    for path in (tmp_path / "fixed/episodes").glob("*.json"):
+        row = tool.read(path)
+        row["costs"]["reader_input_tokens"] = 50
+        tool.save(path, row)
+    tool.readout(args)
+    assert set(tool.read(args.output)["findings"].values()) == {
+        "outside_registered_input_tolerance"
+    }

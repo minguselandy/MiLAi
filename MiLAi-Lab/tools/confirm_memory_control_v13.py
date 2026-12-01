@@ -78,7 +78,7 @@ def prior_v13_runs(data, role_audit, explicit=()):
     return sorted(runs)
 
 
-def checked_capacity(data, role_audit, packet_audit, target, seed, prior=()):
+def checked_capacity(data, role_audit, packet_audit, target, seed, prior=(), *, excluded_groups=()):
     role, packets = read(role_audit), read(packet_audit)
     with closing(connect(data)) as db:
         if not get_meta(db, "confirmation_only") or get_meta(db, "run_id") != role["run_id"]:
@@ -101,7 +101,7 @@ def checked_capacity(data, role_audit, packet_audit, target, seed, prior=()):
         raise ValueError("Fresh source overlap or cold preparation failed")
     if packets.get("dataset_run_id") != role["run_id"]:
         raise ValueError("Packet ledger check belongs to a different fresh release")
-    return confirmation_capacity(data, target, seed, list(prior))
+    return confirmation_capacity(data, target, seed, list(prior), excluded_groups=excluded_groups)
 
 
 def tune_support(selection, spec):
@@ -365,10 +365,17 @@ def cost_data(paths, field, *, dev_roster=None):
     return data
 
 
-def cap_candidate(data, audits, limit, arms, seed, prior):
+def cap_candidate(data, audits, limit, arms, seed, prior, *, excluded_groups=()):
     target = limit // arms
     while target > 0:
-        cap = checked_capacity(data, *audits, target, seed, prior)
+        cap = checked_capacity(
+            data,
+            *audits,
+            target,
+            seed,
+            prior,
+            **({"excluded_groups": excluded_groups} if excluded_groups else {}),
+        )
         if cap["actual_tasks"] * arms <= limit:
             return cap
         target -= max(1, cap["actual_tasks"] - limit // arms)
@@ -398,6 +405,140 @@ def registration_power_projection(power, use_cost):
             else {}
         ),
     }
+
+
+def register_r2(args):
+    import csv
+    import gzip
+
+    from milai_lab.methods.memory_control_dataset import MemoryControlDataset
+    from milai_lab.runners.memory_control_outcome_run import comparison_protocol
+    from report_memory_control_v13_r2 import frozen_development
+
+    frozen = read(args.selection)
+    root = Path(frozen["root"])
+    if frozen != frozen_development(root):
+        raise ValueError("R2 freeze differs from the closed development records")
+    families = frozen["families"]
+    arms = [a for family in families.values() for a in family["arms"]]
+    final, peers = frozen["final"], frozen["peers"]
+    if len(arms) != 7 or len({a["name"] for a in arms}) != 7:
+        raise ValueError("Expected six seed-specific fits and B1")
+    # Cross-release exposure is identified by the official group, not a local row number.
+    excluded = set()
+    with gzip.open(root / "inventory-current/native-groups.tsv.gz", "rt") as stream:
+        for row in csv.DictReader(stream, delimiter="\t"):
+            if row["v13_role"] != "CONFIRM_CANDIDATE":
+                excluded.add((row["source"], row["native_group"]))
+    for stage in ("collect-pilot", "collect-main"):
+        excluded.update(
+            (u["source"], u["native_group"])
+            for u in read(root / "r2" / stage / "complete.json")["units"]
+        )
+    historical = read(root / "r1/final-6000/confirmation/registration/population.json")
+    excluded.update((t["dataset"], t["native_group"]) for t in historical["tasks"])
+    prior = prior_v13_runs(args.data, args.role_audit, args.prior_run)
+    ceiling = min(14700, args.reader_cap if args.reader_cap is not None else 14700)
+    if min(ceiling, args.draws, args.power_repeats, args.bootstrap_repeats) <= 0:
+        raise ValueError("R2 requires a positive bounded budget and simulation counts")
+    cap = cap_candidate(
+        args.data,
+        (args.role_audit, args.packet_audit),
+        min(2000 * 7, ceiling),
+        7,
+        args.seed,
+        prior,
+        excluded_groups=excluded,
+    )
+    pop = episode_population(
+        args.data,
+        role="confirm",
+        allowed_arms=arms,
+        target_tasks=cap["target_tasks"],
+        seed=args.seed,
+        excluded_groups={tuple(g) for g in cap["excluded_exposed_native_groups"]},
+    )
+    actual = Counter((t["dataset"], t["native_group"]) for t in pop["tasks"])
+    expected = {
+        (s, g["native_group"]): g["tasks"] for s, gg in cap["selected_groups"].items() for g in gg
+    }
+    if actual != expected or len(pop["tasks"]) > 2000 or set(actual) & excluded:
+        raise ValueError("R2 confirmation failed whole-group fresh allocation")
+    for arm in arms:
+        train_sources_disjoint(arm, pop["tasks"])
+    dev_paths = {k: [Path(p) for p in v["dev_runs"]] for k, v in families.items()}
+    fresh_reader = comparison_protocol(MemoryControlDataset(args.data))
+    if any(
+        read(p / "protocol.json")["comparison"] != fresh_reader
+        for paths in dev_paths.values()
+        for p in paths
+    ):
+        raise ValueError("Confirmation changed the registered natural Reader or scoring contract")
+    power = {}
+    for key, peer in peers.items():
+        power[key] = {}
+        for effect in (0.0, 0.5, 1.0, 2.0):
+            try:
+                simulated = plan_confirmation_power(
+                    cap,
+                    dev_paths[final],
+                    dev_paths[peer],
+                    draws=args.draws,
+                    repeats=args.power_repeats,
+                    primary_comparisons=2,
+                    holm_plan=True,
+                    analysis_seed=args.seed + 1,
+                    minimum_quality_effect=effect,
+                    mask_unknown_quality=True,
+                    tune_subset=read(root / "rosters/tune-2048.json"),
+                )
+            except InsufficientDevGroups as exc:
+                power[key][str(effect)] = {"power": None, "reason": str(exc)}
+            else:
+                power[key][str(effect)] = registration_power_projection(simulated, False)
+    order = order_contract(arms, 16, args.seed + 17)
+    pop.update(
+        v13_role="confirm_fresh",
+        terminal_quality_failures=None,
+        confirmation_primary_comparisons=2,
+        bootstrap_repeats=args.bootstrap_repeats,
+        v13_dispatch=order,
+    )
+    n = len(pop["tasks"])
+    registered = dict(
+        experiment="memory_control_v13_r2",
+        dispatch=order,
+        final=final,
+        peers=peers,
+        families=families,
+        dev_selection=frozen,
+        analysis_seed=args.seed + 1,
+        family_one_sided_alpha=frozen["one_sided_family_alpha"],
+        input_tolerance=frozen["input_tolerance"],
+        power_curve=power,
+        power_policy="bounded whole-group replication with measured resolution",
+        reserved_first_calls=7 * n,
+        max_reader_calls=min(ceiling, 7 * n + 700),
+        run_directories={a["name"]: a["name"] for a in arms},
+        cost_field=COST_FIELDS["local_gpu_seconds"],
+        cost_unit="local_gpu_seconds",
+        primary_definitions={
+            k: "Native macro quality superiority at comparable Reader input" for k in peers
+        },
+        role_audit=str(args.role_audit),
+        packet_audit=str(args.packet_audit),
+        capacity=cap,
+    )
+    if args.output.exists():
+        raise FileExistsError(args.output)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
+        out = Path(tmp) / "registration"
+        out.mkdir()
+        save(out / "population.json", pop)
+        save(out / "registration.json", registered)
+        save(out / "dispatch-schedule.json", schedule(order, n))
+        out.rename(args.output)
 
 
 def register(args):
@@ -797,6 +938,12 @@ def readout(args):
                 if p["quality_noninferiority"] is not None and total
                 else None
             )
+        if reg.get("experiment") == "memory_control_v13_r2":
+            raw[key] = p["quality_superiority"]
+            savings = m.get("reader_input_token_savings")
+            metrics[key]["similar_reader_input"] = (
+                None if savings is None else abs(savings) <= reg["input_tolerance"]
+            )
     adjusted = holm_adjust(raw)
     findings = {}
     for key, pval in adjusted.items():
@@ -807,6 +954,12 @@ def readout(args):
             if pval <= reg["family_one_sided_alpha"]
             else "not_supported"
         )
+    if reg.get("experiment") == "memory_control_v13_r2":
+        for key, entry in metrics.items():
+            if entry["similar_reader_input"] is None:
+                findings[key] = "unidentified_reader_input"
+            elif not entry["similar_reader_input"]:
+                findings[key] = "outside_registered_input_tolerance"
     result = {
         "native_contrasts": metrics,
         "measured_total_cost": total,
@@ -833,6 +986,8 @@ def readout(args):
         "interleaved_dispatch": schedule_status,
         "registered_maximum_calls": reg["max_reader_calls"],
     }
+    if reg.get("experiment") == "memory_control_v13_r2":
+        result["primary_definitions"] = reg["primary_definitions"]
     save(args.output, result)
 
 
@@ -872,6 +1027,11 @@ if __name__ == "__main__":
     result.add_argument("--registration", type=Path, required=True)
     result.add_argument("--runs", type=Path, required=True)
     result.add_argument("--output", type=Path, required=True)
+    freeze = sub.add_parser(
+        "freeze-r2", help="Freeze the completed R2 TUNE families and operating points"
+    )
+    freeze.add_argument("--root", type=Path, required=True)
+    freeze.add_argument("--output", type=Path, required=True)
     args = cli.parse_args()
     if args.command == "capacity":
         save(
@@ -885,8 +1045,16 @@ if __name__ == "__main__":
                 prior_v13_runs(args.data, args.role_audit, args.prior_run),
             ),
         )
+    elif args.command == "freeze-r2":
+        from milai_lab.runners.control_r2_pool import publish
+        from report_memory_control_v13_r2 import frozen_development
+
+        publish(args.output, frozen_development(args.root))
     elif args.command == "register":
-        register(args)
+        if read(args.selection).get("experiment") == "memory_control_v13_r2":
+            register_r2(args)
+        else:
+            register(args)
     elif args.command == "dispatch":
         if args.limit_windows is not None and args.limit_windows < 1:
             cli.error("--limit-windows must be positive")
