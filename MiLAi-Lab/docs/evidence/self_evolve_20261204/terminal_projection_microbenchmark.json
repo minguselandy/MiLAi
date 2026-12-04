@@ -1,0 +1,2378 @@
+{
+  "evidence_level": "synthetic_controlled_microbenchmark_only",
+  "not_real_milai_benchmark": true,
+  "real_reader_calls": 0,
+  "training_algorithm": "NumPy Adam linear residual controller; fixed 400-step default; TRAIN mean-KL backtracking",
+  "feedback_source": "known finite synthetic Bernoulli distribution, shared primitive draws",
+  "configuration": {
+    "seeds": [
+      13,
+      29,
+      47,
+      71,
+      101
+    ],
+    "train_states_per_seed": 256,
+    "test_states_per_seed": 512,
+    "steps_per_arm": 400,
+    "beta": 0.05,
+    "per_state_target_kl_cap": 0.02,
+    "fitted_train_mean_kl_cap": 0.02,
+    "actions": 8,
+    "terminal_classes": 4,
+    "linear_parameters": 6,
+    "measurement_panel": "all actions; partial panels separately unit-tested"
+  },
+  "tiny_gap_check": {
+    "utility_gap": 1e-06,
+    "target_kl": 4.9999995858118523e-11,
+    "eta": 0.05,
+    "hard_cap_saturated": false
+  },
+  "summary": {
+    "direct_noisy_advantage": {
+      "mean_unseen_synthetic_gain": 0.022100904509716524,
+      "seed_std": 0.0109659212753614,
+      "per_seed_gain": [
+        0.02824334477453708,
+        0.007518274648872383,
+        0.0340407474888295,
+        0.013950319490533405,
+        0.026751836145810247
+      ],
+      "total_accepted_optimizer_updates": 172
+    },
+    "projection_without_pool": {
+      "mean_unseen_synthetic_gain": 0.01318546504475177,
+      "seed_std": 0.01041440321636016,
+      "per_seed_gain": [
+        0.024469715268084863,
+        0.0010159039683095828,
+        0.02027968036078629,
+        0.0034175482770828648,
+        0.01674447734949526
+      ],
+      "total_accepted_optimizer_updates": 2000
+    },
+    "projection_with_exact_pool": {
+      "mean_unseen_synthetic_gain": 0.016591563541734584,
+      "seed_std": 0.012688925347505764,
+      "per_seed_gain": [
+        0.029629831121954393,
+        0.0015778520466660766,
+        0.025626754440836348,
+        0.004633384667632159,
+        0.02148999543158393
+      ],
+      "total_accepted_optimizer_updates": 2000
+    },
+    "oracle_projection_fitted": {
+      "mean_unseen_synthetic_gain": 0.02548370926552503,
+      "seed_std": 0.013109642672095122,
+      "per_seed_gain": [
+        0.037965541655011786,
+        0.00830287312320681,
+        0.03423566242875983,
+        0.014749084068441033,
+        0.032165385052205675
+      ],
+      "total_accepted_optimizer_updates": 2000
+    }
+  },
+  "paired_pool_minus_unpool_unseen_gain": [
+    0.0051601158538695305,
+    0.0005619480783564939,
+    0.005347074080050057,
+    0.001215836390549294,
+    0.00474551808208867
+  ],
+  "paired_mean_pool_minus_unpool_unseen_gain": 0.0034060984969828097,
+  "limitations": [
+    "Synthetic features encode exact terminal aliases; real Host/Reader equivalence is not established here.",
+    "Known-quality Bernoulli feedback is simpler than native QA scoring and multi-step memory control.",
+    "All arms fit a six-parameter linear controller; this does not validate the actual neural encoder.",
+    "Five seeds describe variability and do not establish general real-task or statistical superiority.",
+    "Oracle uses inaccessible exact utilities and is a reference, not a deployable baseline.",
+    "Projection targets obey per-state KL; fitted models only enforce TRAIN average KL and can exceed the state cap.",
+    "Unpooled noise may cancel in linear gradients; no success is assumed and negative paired results are retained.",
+    "Identical alias features make the direct objective implicitly average alias feedback; it is a strong useful control, not an estimator that must lose to pooling."
+  ],
+  "runs": [
+    {
+      "seed": 13,
+      "train_states": 256,
+      "test_states": 512,
+      "synthetic_feedback_draws_shared_by_all_measured_arms": 4096,
+      "real_reader_calls": 0,
+      "provider_request_ids": [],
+      "alias_artifact": {
+        "mean_abs_alias_utility_gap_without_pool": 0.26220703125,
+        "mean_abs_alias_utility_gap_with_pool": 0.0,
+        "alias_pairs_with_spurious_nonzero_gap_without_pool": 480
+      },
+      "frozen_reference_test": {
+        "exact_expected_utility": 0.6057820433732933,
+        "gain_over_frozen_reference": 0.0,
+        "mean_kl_to_reference": 0.0,
+        "max_state_kl_to_reference": 0.0
+      },
+      "oracle_nonparametric_test": {
+        "exact_expected_utility": 0.6450179727988898,
+        "gain_over_frozen_reference": 0.03923592942559659,
+        "mean_kl_to_reference": 0.019999999999982702,
+        "max_state_kl_to_reference": 0.019999999999999997
+      },
+      "arms": {
+        "direct_noisy_advantage": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": -0.6173171124838823,
+              "gradient_norm_before_step": 0.06088044628007022,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.1451328990275026e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": -0.6470988668802917,
+              "gradient_norm_before_step": 0.04889667865807601,
+              "accepted_updates": 35,
+              "rejected_updates": 15,
+              "train_mean_kl_to_reference": 0.019999990378718663
+            },
+            {
+              "step": 100,
+              "loss_before_step": -0.6470988668802917,
+              "gradient_norm_before_step": 0.04889667865807601,
+              "accepted_updates": 35,
+              "rejected_updates": 65,
+              "train_mean_kl_to_reference": 0.019999990378718663
+            },
+            {
+              "step": 150,
+              "loss_before_step": -0.6470988668802917,
+              "gradient_norm_before_step": 0.04889667865807601,
+              "accepted_updates": 35,
+              "rejected_updates": 115,
+              "train_mean_kl_to_reference": 0.019999990378718663
+            },
+            {
+              "step": 200,
+              "loss_before_step": -0.6470988668802917,
+              "gradient_norm_before_step": 0.04889667865807601,
+              "accepted_updates": 35,
+              "rejected_updates": 165,
+              "train_mean_kl_to_reference": 0.019999990378718663
+            },
+            {
+              "step": 250,
+              "loss_before_step": -0.6470988668802917,
+              "gradient_norm_before_step": 0.04889667865807601,
+              "accepted_updates": 35,
+              "rejected_updates": 215,
+              "train_mean_kl_to_reference": 0.019999990378718663
+            },
+            {
+              "step": 300,
+              "loss_before_step": -0.6470988668802917,
+              "gradient_norm_before_step": 0.04889667865807601,
+              "accepted_updates": 35,
+              "rejected_updates": 265,
+              "train_mean_kl_to_reference": 0.019999990378718663
+            },
+            {
+              "step": 350,
+              "loss_before_step": -0.6470988668802917,
+              "gradient_norm_before_step": 0.04889667865807601,
+              "accepted_updates": 35,
+              "rejected_updates": 315,
+              "train_mean_kl_to_reference": 0.019999990378718663
+            },
+            {
+              "step": 400,
+              "loss_before_step": -0.6470988668802917,
+              "gradient_norm_before_step": 0.04889667865807601,
+              "accepted_updates": 35,
+              "rejected_updates": 365,
+              "train_mean_kl_to_reference": 0.019999990378718663
+            }
+          ],
+          "accepted_updates": 35,
+          "rejected_updates": 365,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "7a31a71bdce63fa00ea3afd8a7c3afc6b3a26a3e85642d38f2ed36fb4841fa8c",
+          "parameter_l2_change": 0.6573743412139907,
+          "weights": [
+            0.27143892294471633,
+            -0.27329707534087117,
+            0.2688687269185821,
+            0.26259662659969,
+            0.26849915221560383,
+            0.2653892779492283
+          ],
+          "train": {
+            "exact_expected_utility": 0.6517793331904239,
+            "gain_over_frozen_reference": 0.028507636950377526,
+            "mean_kl_to_reference": 0.019999990378718663,
+            "max_state_kl_to_reference": 0.1138672148263454
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.6340253881478304,
+            "gain_over_frozen_reference": 0.02824334477453708,
+            "mean_kl_to_reference": 0.01855864352923737,
+            "max_state_kl_to_reference": 0.07895749059312596
+          }
+        },
+        "projection_without_pool": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": 1.896095450020845,
+              "gradient_norm_before_step": 0.034584556999029646,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.145129531802353e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": 1.8890959178769875,
+              "gradient_norm_before_step": 0.0012808457631527505,
+              "accepted_updates": 50,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.007465120388060978
+            },
+            {
+              "step": 100,
+              "loss_before_step": 1.8890866183745443,
+              "gradient_norm_before_step": 0.00018393965586019096,
+              "accepted_updates": 100,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0069411896412866145
+            },
+            {
+              "step": 150,
+              "loss_before_step": 1.8890864089652815,
+              "gradient_norm_before_step": 1.0941817925334566e-05,
+              "accepted_updates": 150,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.007010840326380192
+            },
+            {
+              "step": 200,
+              "loss_before_step": 1.889086408367425,
+              "gradient_norm_before_step": 1.1313247639054064e-06,
+              "accepted_updates": 200,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.007009483896468646
+            },
+            {
+              "step": 250,
+              "loss_before_step": 1.8890864083592378,
+              "gradient_norm_before_step": 6.066551058528914e-08,
+              "accepted_updates": 250,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.007009055177730096
+            },
+            {
+              "step": 300,
+              "loss_before_step": 1.8890864083592183,
+              "gradient_norm_before_step": 2.9753641141151394e-09,
+              "accepted_updates": 300,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.00700904286982929
+            },
+            {
+              "step": 350,
+              "loss_before_step": 1.8890864083592183,
+              "gradient_norm_before_step": 2.381879209413682e-10,
+              "accepted_updates": 350,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0070090417051834235
+            },
+            {
+              "step": 400,
+              "loss_before_step": 1.889086408359218,
+              "gradient_norm_before_step": 2.2168887204960395e-11,
+              "accepted_updates": 400,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.007009041667907502
+            }
+          ],
+          "accepted_updates": 400,
+          "rejected_updates": 0,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "3cef66bc199122c51106e16f62e68d496c45274230d6caccd9f4ace2766e40c1",
+          "parameter_l2_change": 0.41674712697400806,
+          "weights": [
+            0.19567064602049708,
+            -0.3222348780289067,
+            0.094019787306729,
+            0.02948843378909373,
+            0.13601057087511934,
+            0.057859191027828646
+          ],
+          "train": {
+            "exact_expected_utility": 0.6461469322119892,
+            "gain_over_frozen_reference": 0.022875235971942746,
+            "mean_kl_to_reference": 0.007009041667907502,
+            "max_state_kl_to_reference": 0.023296914670222588
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.6302517586413781,
+            "gain_over_frozen_reference": 0.024469715268084863,
+            "mean_kl_to_reference": 0.007216638391156299,
+            "max_state_kl_to_reference": 0.027068040994123507
+          },
+          "train_target_kl_before": 0.019924699533151645,
+          "train_target_kl_after": 0.012915657871524829,
+          "train_unfitted_target": {
+            "exact_expected_utility": 0.6473521318449915,
+            "gain_over_frozen_reference": 0.024080435604944994,
+            "mean_kl_to_reference": 0.019924699533151645,
+            "max_state_kl_to_reference": 0.01999999999999997
+          }
+        },
+        "projection_with_exact_pool": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": 1.8846372893275825,
+              "gradient_norm_before_step": 0.04194656659176829,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.14513124586714e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": 1.8742412994784678,
+              "gradient_norm_before_step": 0.0021233731266937193,
+              "accepted_updates": 50,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.009894098672353885
+            },
+            {
+              "step": 100,
+              "loss_before_step": 1.8742161949730898,
+              "gradient_norm_before_step": 0.0001975906919283307,
+              "accepted_updates": 100,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01049708889204617
+            },
+            {
+              "step": 150,
+              "loss_before_step": 1.874215942971008,
+              "gradient_norm_before_step": 8.183880974696611e-06,
+              "accepted_updates": 150,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.010421822623158014
+            },
+            {
+              "step": 200,
+              "loss_before_step": 1.874215942641141,
+              "gradient_norm_before_step": 1.2713297279900908e-06,
+              "accepted_updates": 200,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.010420809750136316
+            },
+            {
+              "step": 250,
+              "loss_before_step": 1.8742159426313991,
+              "gradient_norm_before_step": 1.077644236367261e-07,
+              "accepted_updates": 250,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.010421375265492354
+            },
+            {
+              "step": 300,
+              "loss_before_step": 1.8742159426313367,
+              "gradient_norm_before_step": 6.560833957271396e-09,
+              "accepted_updates": 300,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.010421349674395283
+            },
+            {
+              "step": 350,
+              "loss_before_step": 1.8742159426313363,
+              "gradient_norm_before_step": 2.2589777285546546e-10,
+              "accepted_updates": 350,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.010421346664877273
+            },
+            {
+              "step": 400,
+              "loss_before_step": 1.8742159426313365,
+              "gradient_norm_before_step": 4.127056962715646e-11,
+              "accepted_updates": 400,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.010421346680321773
+            }
+          ],
+          "accepted_updates": 400,
+          "rejected_updates": 0,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "360cd92b7d5a78c4f5978ec572d163350acc8acf9681293ef176a954482241ad",
+          "parameter_l2_change": 0.5140438036473914,
+          "weights": [
+            0.24052679613727238,
+            -0.3979844834082041,
+            0.10477144823563786,
+            0.04775560527509725,
+            0.1736279259703449,
+            0.06776379931183381
+          ],
+          "train": {
+            "exact_expected_utility": 0.6509893589034821,
+            "gain_over_frozen_reference": 0.027717662663435644,
+            "mean_kl_to_reference": 0.010421346680321773,
+            "max_state_kl_to_reference": 0.0335325046183409
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.6354118744952477,
+            "gain_over_frozen_reference": 0.029629831121954393,
+            "mean_kl_to_reference": 0.01072298696479013,
+            "max_state_kl_to_reference": 0.037272951893405785
+          },
+          "train_target_kl_before": 0.019850734237941953,
+          "train_target_kl_after": 0.009429387541695873,
+          "train_unfitted_target": {
+            "exact_expected_utility": 0.6524564452062118,
+            "gain_over_frozen_reference": 0.029184748966165477,
+            "mean_kl_to_reference": 0.019850734237941953,
+            "max_state_kl_to_reference": 0.019999999999999976
+          }
+        },
+        "oracle_projection_fitted": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": 1.867076493936575,
+              "gradient_norm_before_step": 0.05307537273015781,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.1451309086809784e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": 1.8503982510173786,
+              "gradient_norm_before_step": 0.00835483937891081,
+              "accepted_updates": 50,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01338348814294808
+            },
+            {
+              "step": 100,
+              "loss_before_step": 1.8499727323440458,
+              "gradient_norm_before_step": 0.00031106229131870275,
+              "accepted_updates": 100,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.017224441242297345
+            },
+            {
+              "step": 150,
+              "loss_before_step": 1.849972205852238,
+              "gradient_norm_before_step": 8.861630653170111e-06,
+              "accepted_updates": 150,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01710314805603283
+            },
+            {
+              "step": 200,
+              "loss_before_step": 1.8499722054682923,
+              "gradient_norm_before_step": 6.282462571325153e-07,
+              "accepted_updates": 200,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.017104179628185067
+            },
+            {
+              "step": 250,
+              "loss_before_step": 1.8499722054661645,
+              "gradient_norm_before_step": 4.8753354780548604e-08,
+              "accepted_updates": 250,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01710426657648203
+            },
+            {
+              "step": 300,
+              "loss_before_step": 1.8499722054661534,
+              "gradient_norm_before_step": 1.07704654609746e-08,
+              "accepted_updates": 300,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.017104294692334737
+            },
+            {
+              "step": 350,
+              "loss_before_step": 1.8499722054661527,
+              "gradient_norm_before_step": 1.1729584513365772e-09,
+              "accepted_updates": 350,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.017104287823922284
+            },
+            {
+              "step": 400,
+              "loss_before_step": 1.8499722054661525,
+              "gradient_norm_before_step": 4.856038284252609e-11,
+              "accepted_updates": 400,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01710428848259042
+            }
+          ],
+          "accepted_updates": 400,
+          "rejected_updates": 0,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "fd3b9cc2dda258ea71ae624f7d518d16f11f76e8e9539fc3071c21d97b0828aa",
+          "parameter_l2_change": 0.6735832342378888,
+          "weights": [
+            0.331188070556016,
+            -0.511778743171105,
+            0.1552605431172731,
+            0.020933342661345517,
+            0.22613487272717436,
+            0.08018934878510137
+          ],
+          "train": {
+            "exact_expected_utility": 0.6586417681241199,
+            "gain_over_frozen_reference": 0.035370071884073526,
+            "mean_kl_to_reference": 0.01710428848259042,
+            "max_state_kl_to_reference": 0.05419365629794279
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.6437475850283051,
+            "gain_over_frozen_reference": 0.037965541655011786,
+            "mean_kl_to_reference": 0.017734721799208434,
+            "max_state_kl_to_reference": 0.05973899792918684
+          },
+          "train_target_kl_before": 0.01999999999998335,
+          "train_target_kl_after": 0.002895711529561208,
+          "train_unfitted_target": {
+            "exact_expected_utility": 0.6607303031633197,
+            "gain_over_frozen_reference": 0.03745860692327327,
+            "mean_kl_to_reference": 0.01999999999998335,
+            "max_state_kl_to_reference": 0.019999999999999983
+          }
+        }
+      }
+    },
+    {
+      "seed": 29,
+      "train_states": 256,
+      "test_states": 512,
+      "synthetic_feedback_draws_shared_by_all_measured_arms": 4096,
+      "real_reader_calls": 0,
+      "provider_request_ids": [],
+      "alias_artifact": {
+        "mean_abs_alias_utility_gap_without_pool": 0.37060546875,
+        "mean_abs_alias_utility_gap_with_pool": 0.0,
+        "alias_pairs_with_spurious_nonzero_gap_without_pool": 634
+      },
+      "frozen_reference_test": {
+        "exact_expected_utility": 0.4940684519157325,
+        "gain_over_frozen_reference": 0.0,
+        "mean_kl_to_reference": 0.0,
+        "max_state_kl_to_reference": 0.0
+      },
+      "oracle_nonparametric_test": {
+        "exact_expected_utility": 0.5023621643959111,
+        "gain_over_frozen_reference": 0.008293712480178591,
+        "mean_kl_to_reference": 0.019953079042656228,
+        "max_state_kl_to_reference": 0.01999999999999985
+      },
+      "arms": {
+        "direct_noisy_advantage": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": -0.48838063438850265,
+              "gradient_norm_before_step": 0.013648097401993195,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.890174204822037e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": -0.49429433006937534,
+              "gradient_norm_before_step": 0.010046820783059818,
+              "accepted_updates": 35,
+              "rejected_updates": 15,
+              "train_mean_kl_to_reference": 0.01999996437135885
+            },
+            {
+              "step": 100,
+              "loss_before_step": -0.49429433006937534,
+              "gradient_norm_before_step": 0.010046820783059818,
+              "accepted_updates": 35,
+              "rejected_updates": 65,
+              "train_mean_kl_to_reference": 0.01999996437135885
+            },
+            {
+              "step": 150,
+              "loss_before_step": -0.49429433006937534,
+              "gradient_norm_before_step": 0.010046820783059818,
+              "accepted_updates": 35,
+              "rejected_updates": 115,
+              "train_mean_kl_to_reference": 0.01999996437135885
+            },
+            {
+              "step": 200,
+              "loss_before_step": -0.49429433006937534,
+              "gradient_norm_before_step": 0.010046820783059818,
+              "accepted_updates": 35,
+              "rejected_updates": 165,
+              "train_mean_kl_to_reference": 0.01999996437135885
+            },
+            {
+              "step": 250,
+              "loss_before_step": -0.49429433006937534,
+              "gradient_norm_before_step": 0.010046820783059818,
+              "accepted_updates": 35,
+              "rejected_updates": 215,
+              "train_mean_kl_to_reference": 0.01999996437135885
+            },
+            {
+              "step": 300,
+              "loss_before_step": -0.49429433006937534,
+              "gradient_norm_before_step": 0.010046820783059818,
+              "accepted_updates": 35,
+              "rejected_updates": 265,
+              "train_mean_kl_to_reference": 0.01999996437135885
+            },
+            {
+              "step": 350,
+              "loss_before_step": -0.49429433006937534,
+              "gradient_norm_before_step": 0.010046820783059818,
+              "accepted_updates": 35,
+              "rejected_updates": 315,
+              "train_mean_kl_to_reference": 0.01999996437135885
+            },
+            {
+              "step": 400,
+              "loss_before_step": -0.49429433006937534,
+              "gradient_norm_before_step": 0.010046820783059818,
+              "accepted_updates": 35,
+              "rejected_updates": 365,
+              "train_mean_kl_to_reference": 0.01999996437135885
+            }
+          ],
+          "accepted_updates": 35,
+          "rejected_updates": 365,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "e0fd21bd3f8a8b7ae333fa05f93937092a55c0a5cc506a757166757060025382",
+          "parameter_l2_change": 0.5651471276444067,
+          "weights": [
+            -0.24990283868155777,
+            -0.14291945000847842,
+            -0.2436323898242567,
+            -0.24250580785473994,
+            0.241728205122482,
+            -0.24477651959777771
+          ],
+          "train": {
+            "exact_expected_utility": 0.5036973276649396,
+            "gain_over_frozen_reference": 0.007618788021481321,
+            "mean_kl_to_reference": 0.01999996437135885,
+            "max_state_kl_to_reference": 0.09326567031650584
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.5015867265646049,
+            "gain_over_frozen_reference": 0.007518274648872383,
+            "mean_kl_to_reference": 0.019618361743070495,
+            "max_state_kl_to_reference": 0.13877198032272128
+          }
+        },
+        "projection_without_pool": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": 2.0708115816855512,
+              "gradient_norm_before_step": 0.008756829659758686,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.8901681081447e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": 2.0705188208996637,
+              "gradient_norm_before_step": 0.0002939536520857963,
+              "accepted_updates": 50,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0003015760158564019
+            },
+            {
+              "step": 100,
+              "loss_before_step": 2.07051849148989,
+              "gradient_norm_before_step": 2.397863436809853e-05,
+              "accepted_updates": 100,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.00029210335532254845
+            },
+            {
+              "step": 150,
+              "loss_before_step": 2.070518489170712,
+              "gradient_norm_before_step": 1.5536375613887536e-06,
+              "accepted_updates": 150,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.00029299416887261574
+            },
+            {
+              "step": 200,
+              "loss_before_step": 2.070518489161492,
+              "gradient_norm_before_step": 1.0853375535583433e-07,
+              "accepted_updates": 200,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.000293089152499476
+            },
+            {
+              "step": 250,
+              "loss_before_step": 2.0705184891614428,
+              "gradient_norm_before_step": 7.177221431067421e-09,
+              "accepted_updates": 250,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0002930922921702108
+            },
+            {
+              "step": 300,
+              "loss_before_step": 2.0705184891614428,
+              "gradient_norm_before_step": 9.975999064939689e-10,
+              "accepted_updates": 300,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0002930925299616355
+            },
+            {
+              "step": 350,
+              "loss_before_step": 2.0705184891614428,
+              "gradient_norm_before_step": 8.054503531347446e-11,
+              "accepted_updates": 350,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.00029309252619182146
+            },
+            {
+              "step": 400,
+              "loss_before_step": 2.0705184891614428,
+              "gradient_norm_before_step": 3.3570028168566443e-12,
+              "accepted_updates": 400,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0002930925239591493
+            }
+          ],
+          "accepted_updates": 400,
+          "rejected_updates": 0,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "d3f53f7da0c4689d506864e5345aba7f5834c40fa11a8d8e7eea55f82b496d7d",
+          "parameter_l2_change": 0.06704263303700032,
+          "weights": [
+            -0.04362498755505086,
+            -0.004611257361319951,
+            -0.03041248031995624,
+            -0.03299370561118397,
+            0.01587709905350659,
+            -0.017456390445311408
+          ],
+          "train": {
+            "exact_expected_utility": 0.49712715943743024,
+            "gain_over_frozen_reference": 0.0010486197939719773,
+            "mean_kl_to_reference": 0.0002930925239591493,
+            "max_state_kl_to_reference": 0.0014226795045848301
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.4950843558840421,
+            "gain_over_frozen_reference": 0.0010159039683095828,
+            "mean_kl_to_reference": 0.0002839795114723666,
+            "max_state_kl_to_reference": 0.0015261800978367546
+          },
+          "train_target_kl_before": 0.019922610620907548,
+          "train_target_kl_after": 0.019629518096798897,
+          "train_unfitted_target": {
+            "exact_expected_utility": 0.4971365570319307,
+            "gain_over_frozen_reference": 0.0010580173884723874,
+            "mean_kl_to_reference": 0.019922610620907548,
+            "max_state_kl_to_reference": 0.019999999999999983
+          }
+        },
+        "projection_with_exact_pool": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": 2.0700185578336083,
+              "gradient_norm_before_step": 0.01381378422634508,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.890184070044889e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": 2.0692910071246637,
+              "gradient_norm_before_step": 0.0006000320017476414,
+              "accepted_updates": 50,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.000762268444790487
+            },
+            {
+              "step": 100,
+              "loss_before_step": 2.0692895713950086,
+              "gradient_norm_before_step": 3.8910841048485906e-05,
+              "accepted_updates": 100,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.000731366792306975
+            },
+            {
+              "step": 150,
+              "loss_before_step": 2.069289565956109,
+              "gradient_norm_before_step": 4.53504733827686e-06,
+              "accepted_updates": 150,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0007288556211622971
+            },
+            {
+              "step": 200,
+              "loss_before_step": 2.0692895658776678,
+              "gradient_norm_before_step": 3.4061622682583723e-07,
+              "accepted_updates": 200,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0007289966928531777
+            },
+            {
+              "step": 250,
+              "loss_before_step": 2.0692895658772423,
+              "gradient_norm_before_step": 1.9019278722204133e-08,
+              "accepted_updates": 250,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0007289906064754409
+            },
+            {
+              "step": 300,
+              "loss_before_step": 2.0692895658772414,
+              "gradient_norm_before_step": 1.7520340332373384e-09,
+              "accepted_updates": 300,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0007289918575364855
+            },
+            {
+              "step": 350,
+              "loss_before_step": 2.0692895658772414,
+              "gradient_norm_before_step": 1.0328107030940615e-10,
+              "accepted_updates": 350,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0007289919545206776
+            },
+            {
+              "step": 400,
+              "loss_before_step": 2.0692895658772414,
+              "gradient_norm_before_step": 4.283016534450494e-12,
+              "accepted_updates": 400,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0007289919564362296
+            }
+          ],
+          "accepted_updates": 400,
+          "rejected_updates": 0,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "42864abd122cfcbcd39a7b581dbb5afa4cd2bd672c7f9b584edd504c38a5a145",
+          "parameter_l2_change": 0.10577214868167474,
+          "weights": [
+            -0.069742909672889,
+            -0.007612380386087949,
+            -0.03981823664128706,
+            -0.052610556222557676,
+            0.03558148662970737,
+            -0.025422841420788777
+          ],
+          "train": {
+            "exact_expected_utility": 0.497706006641453,
+            "gain_over_frozen_reference": 0.0016274669979947092,
+            "mean_kl_to_reference": 0.0007289919564362296,
+            "max_state_kl_to_reference": 0.0038906722689302613
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.49564630396239856,
+            "gain_over_frozen_reference": 0.0015778520466660766,
+            "mean_kl_to_reference": 0.0007029604116496298,
+            "max_state_kl_to_reference": 0.0037401143104572737
+          },
+          "train_target_kl_before": 0.019552498486892323,
+          "train_target_kl_after": 0.01882350653052542,
+          "train_unfitted_target": {
+            "exact_expected_utility": 0.49772041906756576,
+            "gain_over_frozen_reference": 0.0016418794241074945,
+            "mean_kl_to_reference": 0.019552498486892323,
+            "max_state_kl_to_reference": 0.019999999999999896
+          }
+        },
+        "oracle_projection_fitted": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": 2.058514361442741,
+              "gradient_norm_before_step": 0.0671134502032067,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.934905008523493e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": 2.0411530954665773,
+              "gradient_norm_before_step": 0.004192048686553521,
+              "accepted_updates": 50,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01651879771683101
+            },
+            {
+              "step": 100,
+              "loss_before_step": 2.041084628772385,
+              "gradient_norm_before_step": 0.000389153616544271,
+              "accepted_updates": 100,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01756607107220904
+            },
+            {
+              "step": 150,
+              "loss_before_step": 2.0410840330423023,
+              "gradient_norm_before_step": 1.856867548661807e-05,
+              "accepted_updates": 150,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.017426799767663127
+            },
+            {
+              "step": 200,
+              "loss_before_step": 2.041084031640465,
+              "gradient_norm_before_step": 1.516553378503938e-06,
+              "accepted_updates": 200,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01743009307932843
+            },
+            {
+              "step": 250,
+              "loss_before_step": 2.0410840316316956,
+              "gradient_norm_before_step": 1.8764027434711473e-07,
+              "accepted_updates": 250,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0174304048794617
+            },
+            {
+              "step": 300,
+              "loss_before_step": 2.041084031631558,
+              "gradient_norm_before_step": 6.313801036908058e-09,
+              "accepted_updates": 300,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.017430330241014987
+            },
+            {
+              "step": 350,
+              "loss_before_step": 2.041084031631558,
+              "gradient_norm_before_step": 8.491462419692329e-10,
+              "accepted_updates": 350,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01743032950426975
+            },
+            {
+              "step": 400,
+              "loss_before_step": 2.0410840316315575,
+              "gradient_norm_before_step": 7.49756532280962e-11,
+              "accepted_updates": 400,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.017430329791558376
+            }
+          ],
+          "accepted_updates": 400,
+          "rejected_updates": 0,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "6eaf117cea37beea15c9946ef28c10c22bc2a37efed4299cce2e5827a1c63b64",
+          "parameter_l2_change": 0.5269120793097731,
+          "weights": [
+            -0.4029097434498336,
+            0.049041880674517264,
+            -0.1625321688826319,
+            -0.17631483541652582,
+            0.06929507028028169,
+            -0.22492118179674897
+          ],
+          "train": {
+            "exact_expected_utility": 0.5046357164407616,
+            "gain_over_frozen_reference": 0.008557176797303232,
+            "mean_kl_to_reference": 0.017430329791558376,
+            "max_state_kl_to_reference": 0.08204569152134102
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.5023713250389393,
+            "gain_over_frozen_reference": 0.00830287312320681,
+            "mean_kl_to_reference": 0.016983920325068277,
+            "max_state_kl_to_reference": 0.09081278026568844
+          },
+          "train_target_kl_before": 0.0199823289515423,
+          "train_target_kl_after": 0.0025519991403591645,
+          "train_unfitted_target": {
+            "exact_expected_utility": 0.5046722568828307,
+            "gain_over_frozen_reference": 0.008593717239372457,
+            "mean_kl_to_reference": 0.0199823289515423,
+            "max_state_kl_to_reference": 0.01999999999999984
+          }
+        }
+      }
+    },
+    {
+      "seed": 47,
+      "train_states": 256,
+      "test_states": 512,
+      "synthetic_feedback_draws_shared_by_all_measured_arms": 4096,
+      "real_reader_calls": 0,
+      "provider_request_ids": [],
+      "alias_artifact": {
+        "mean_abs_alias_utility_gap_without_pool": 0.30615234375,
+        "mean_abs_alias_utility_gap_with_pool": 0.0,
+        "alias_pairs_with_spurious_nonzero_gap_without_pool": 540
+      },
+      "frozen_reference_test": {
+        "exact_expected_utility": 0.5766866989405383,
+        "gain_over_frozen_reference": 0.0,
+        "mean_kl_to_reference": 0.0,
+        "max_state_kl_to_reference": 0.0
+      },
+      "oracle_nonparametric_test": {
+        "exact_expected_utility": 0.6129012164071403,
+        "gain_over_frozen_reference": 0.03621451746660198,
+        "mean_kl_to_reference": 0.019999999999982372,
+        "max_state_kl_to_reference": 0.019999999999999934
+      },
+      "arms": {
+        "direct_noisy_advantage": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": -0.5942051054673456,
+              "gradient_norm_before_step": 0.06274641858574458,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.203502274666757e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": -0.6280772546020913,
+              "gradient_norm_before_step": 0.0486658237859278,
+              "accepted_updates": 37,
+              "rejected_updates": 13,
+              "train_mean_kl_to_reference": 0.019999980089247832
+            },
+            {
+              "step": 100,
+              "loss_before_step": -0.6280772546020913,
+              "gradient_norm_before_step": 0.0486658237859278,
+              "accepted_updates": 37,
+              "rejected_updates": 63,
+              "train_mean_kl_to_reference": 0.019999980089247832
+            },
+            {
+              "step": 150,
+              "loss_before_step": -0.6280772546020913,
+              "gradient_norm_before_step": 0.0486658237859278,
+              "accepted_updates": 37,
+              "rejected_updates": 113,
+              "train_mean_kl_to_reference": 0.019999980089247832
+            },
+            {
+              "step": 200,
+              "loss_before_step": -0.6280772546020913,
+              "gradient_norm_before_step": 0.0486658237859278,
+              "accepted_updates": 37,
+              "rejected_updates": 163,
+              "train_mean_kl_to_reference": 0.019999980089247832
+            },
+            {
+              "step": 250,
+              "loss_before_step": -0.6280772546020913,
+              "gradient_norm_before_step": 0.0486658237859278,
+              "accepted_updates": 37,
+              "rejected_updates": 213,
+              "train_mean_kl_to_reference": 0.019999980089247832
+            },
+            {
+              "step": 300,
+              "loss_before_step": -0.6280772546020913,
+              "gradient_norm_before_step": 0.0486658237859278,
+              "accepted_updates": 37,
+              "rejected_updates": 263,
+              "train_mean_kl_to_reference": 0.019999980089247832
+            },
+            {
+              "step": 350,
+              "loss_before_step": -0.6280772546020913,
+              "gradient_norm_before_step": 0.0486658237859278,
+              "accepted_updates": 37,
+              "rejected_updates": 313,
+              "train_mean_kl_to_reference": 0.019999980089247832
+            },
+            {
+              "step": 400,
+              "loss_before_step": -0.6280772546020913,
+              "gradient_norm_before_step": 0.0486658237859278,
+              "accepted_updates": 37,
+              "rejected_updates": 363,
+              "train_mean_kl_to_reference": 0.019999980089247832
+            }
+          ],
+          "accepted_updates": 37,
+          "rejected_updates": 363,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "eef9202ff6745904cdacdc667c14638f1d7efe46fea89f4dc4acd6c588be3f61",
+          "parameter_l2_change": 0.6663080361362268,
+          "weights": [
+            -0.28809859179048897,
+            -0.0766862769451953,
+            -0.2994411017487364,
+            -0.29916189647633923,
+            -0.2981195908280531,
+            -0.29503679635095437
+          ],
+          "train": {
+            "exact_expected_utility": 0.6230050754979293,
+            "gain_over_frozen_reference": 0.03390685363429169,
+            "mean_kl_to_reference": 0.019999980089247832,
+            "max_state_kl_to_reference": 0.08489676804996223
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.6107274464293677,
+            "gain_over_frozen_reference": 0.0340407474888295,
+            "mean_kl_to_reference": 0.019948118304551996,
+            "max_state_kl_to_reference": 0.09797186695567718
+          }
+        },
+        "projection_without_pool": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": 1.9446545287429384,
+              "gradient_norm_before_step": 0.034245018998626475,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.2034821145152456e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": 1.9388488250404123,
+              "gradient_norm_before_step": 0.001809460960107189,
+              "accepted_updates": 50,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.006093038875428921
+            },
+            {
+              "step": 100,
+              "loss_before_step": 1.9388321603433663,
+              "gradient_norm_before_step": 0.00017824997223691357,
+              "accepted_updates": 100,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.005853410561970343
+            },
+            {
+              "step": 150,
+              "loss_before_step": 1.9388319955209936,
+              "gradient_norm_before_step": 1.2184061634338577e-05,
+              "accepted_updates": 150,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.005826137908480875
+            },
+            {
+              "step": 200,
+              "loss_before_step": 1.938831994745426,
+              "gradient_norm_before_step": 5.833253268138524e-07,
+              "accepted_updates": 200,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.005822424093842125
+            },
+            {
+              "step": 250,
+              "loss_before_step": 1.9388319947440473,
+              "gradient_norm_before_step": 7.058077439242507e-08,
+              "accepted_updates": 250,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.005822519394551606
+            },
+            {
+              "step": 300,
+              "loss_before_step": 1.938831994744021,
+              "gradient_norm_before_step": 3.86997078293069e-09,
+              "accepted_updates": 300,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.005822535481803687
+            },
+            {
+              "step": 350,
+              "loss_before_step": 1.938831994744021,
+              "gradient_norm_before_step": 1.7045999086081469e-10,
+              "accepted_updates": 350,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.005822533944876037
+            },
+            {
+              "step": 400,
+              "loss_before_step": 1.938831994744021,
+              "gradient_norm_before_step": 1.5321209570742113e-11,
+              "accepted_updates": 400,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.005822534000440754
+            }
+          ],
+          "accepted_updates": 400,
+          "rejected_updates": 0,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "c0f77fc82313dc9b217306175c1cdc045508688c4fd03ff74a5b44e6ff52a45d",
+          "parameter_l2_change": 0.34942979402814106,
+          "weights": [
+            -0.08094118726569409,
+            -0.002794025169751226,
+            -0.20450564172889582,
+            -0.20614298461610298,
+            -0.14583446962868213,
+            -0.09978335755354366
+          ],
+          "train": {
+            "exact_expected_utility": 0.6095620519324333,
+            "gain_over_frozen_reference": 0.02046383006879575,
+            "mean_kl_to_reference": 0.005822534000440754,
+            "max_state_kl_to_reference": 0.031066122501962418
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.5969663793013246,
+            "gain_over_frozen_reference": 0.02027968036078629,
+            "mean_kl_to_reference": 0.005688940940605035,
+            "max_state_kl_to_reference": 0.027796003587446973
+          },
+          "train_target_kl_before": 0.019999999999985828,
+          "train_target_kl_after": 0.014177466001068215,
+          "train_unfitted_target": {
+            "exact_expected_utility": 0.6101725610531721,
+            "gain_over_frozen_reference": 0.021074339189534448,
+            "mean_kl_to_reference": 0.019999999999985828,
+            "max_state_kl_to_reference": 0.019999999999999896
+          }
+        },
+        "projection_with_exact_pool": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": 1.9335671313506295,
+              "gradient_norm_before_step": 0.043082142623562865,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.204035347849627e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": 1.9242707636427023,
+              "gradient_norm_before_step": 0.0026098446508395633,
+              "accepted_updates": 50,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.010350723787992532
+            },
+            {
+              "step": 100,
+              "loss_before_step": 1.9242321106870606,
+              "gradient_norm_before_step": 0.00014499732430316755,
+              "accepted_updates": 100,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.009308595040812677
+            },
+            {
+              "step": 150,
+              "loss_before_step": 1.9242320074074868,
+              "gradient_norm_before_step": 1.7088972856952562e-05,
+              "accepted_updates": 150,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.009328892037366027
+            },
+            {
+              "step": 200,
+              "loss_before_step": 1.92423200584019,
+              "gradient_norm_before_step": 1.2392261427419573e-06,
+              "accepted_updates": 200,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.009334688315696643
+            },
+            {
+              "step": 250,
+              "loss_before_step": 1.9242320058322753,
+              "gradient_norm_before_step": 1.0130840225764353e-07,
+              "accepted_updates": 250,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.00933510587038398
+            },
+            {
+              "step": 300,
+              "loss_before_step": 1.9242320058322235,
+              "gradient_norm_before_step": 7.3330922527191344e-09,
+              "accepted_updates": 300,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.00933512302453092
+            },
+            {
+              "step": 350,
+              "loss_before_step": 1.924232005832223,
+              "gradient_norm_before_step": 3.040323707709317e-10,
+              "accepted_updates": 350,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.009335125550403583
+            },
+            {
+              "step": 400,
+              "loss_before_step": 1.924232005832223,
+              "gradient_norm_before_step": 3.465682994721682e-11,
+              "accepted_updates": 400,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.009335125527550992
+            }
+          ],
+          "accepted_updates": 400,
+          "rejected_updates": 0,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "f329c0c0259014b644de295422f9010490b6719690a009000bc1c397f82fb0a2",
+          "parameter_l2_change": 0.4478865322425223,
+          "weights": [
+            -0.10854960900509515,
+            0.0032763651916305715,
+            -0.25383754436632805,
+            -0.27144019434550987,
+            -0.18451966138345371,
+            -0.12902639306313976
+          ],
+          "train": {
+            "exact_expected_utility": 0.6148921514439267,
+            "gain_over_frozen_reference": 0.025793929580289192,
+            "mean_kl_to_reference": 0.009335125527550992,
+            "max_state_kl_to_reference": 0.046742101076248044
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.6023134533813745,
+            "gain_over_frozen_reference": 0.025626754440836348,
+            "mean_kl_to_reference": 0.009165990708278811,
+            "max_state_kl_to_reference": 0.042439989633547004
+          },
+          "train_target_kl_before": 0.019928837569668657,
+          "train_target_kl_after": 0.010593712051262125,
+          "train_unfitted_target": {
+            "exact_expected_utility": 0.6157575262567819,
+            "gain_over_frozen_reference": 0.0266593043931444,
+            "mean_kl_to_reference": 0.019928837569668657,
+            "max_state_kl_to_reference": 0.019999999999999855
+          }
+        },
+        "oracle_projection_fitted": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": 1.9155043227860897,
+              "gradient_norm_before_step": 0.05812570916272301,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.204097781207645e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": 1.8984768783804271,
+              "gradient_norm_before_step": 0.002665087496228776,
+              "accepted_updates": 50,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.017164438302600497
+            },
+            {
+              "step": 100,
+              "loss_before_step": 1.8984431582590975,
+              "gradient_norm_before_step": 0.00016935218769624852,
+              "accepted_updates": 100,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01706392556398623
+            },
+            {
+              "step": 150,
+              "loss_before_step": 1.8984430233359588,
+              "gradient_norm_before_step": 1.675519236800614e-05,
+              "accepted_updates": 150,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.017063935281703274
+            },
+            {
+              "step": 200,
+              "loss_before_step": 1.898443021977651,
+              "gradient_norm_before_step": 2.2334281443468017e-06,
+              "accepted_updates": 200,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.017060261112134767
+            },
+            {
+              "step": 250,
+              "loss_before_step": 1.898443021951331,
+              "gradient_norm_before_step": 8.158227109589964e-08,
+              "accepted_updates": 250,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.017061282753309103
+            },
+            {
+              "step": 300,
+              "loss_before_step": 1.8984430219513018,
+              "gradient_norm_before_step": 1.1278371488688324e-08,
+              "accepted_updates": 300,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01706130431770523
+            },
+            {
+              "step": 350,
+              "loss_before_step": 1.8984430219513009,
+              "gradient_norm_before_step": 6.704479231050984e-10,
+              "accepted_updates": 350,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01706130114756513
+            },
+            {
+              "step": 400,
+              "loss_before_step": 1.8984430219513009,
+              "gradient_norm_before_step": 3.659237472303756e-11,
+              "accepted_updates": 400,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.017061300853595952
+            }
+          ],
+          "accepted_updates": 400,
+          "rejected_updates": 0,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "7c9ab56cd6bf2fb6d0aa9db794bdb91ce76b11aace9e782bf839d92b0d2e5abe",
+          "parameter_l2_change": 0.6139807819812452,
+          "weights": [
+            -0.12544219722621056,
+            0.01799039184608629,
+            -0.34549982603351553,
+            -0.37817168500788767,
+            -0.26824048667262657,
+            -0.16302174633258004
+          ],
+          "train": {
+            "exact_expected_utility": 0.6238136478774822,
+            "gain_over_frozen_reference": 0.0347154260138446,
+            "mean_kl_to_reference": 0.017061300853595952,
+            "max_state_kl_to_reference": 0.0768913067791003
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.6109223613692981,
+            "gain_over_frozen_reference": 0.03423566242875983,
+            "mean_kl_to_reference": 0.016531897070339436,
+            "max_state_kl_to_reference": 0.07084027890222777
+          },
+          "train_target_kl_before": 0.019945708696454834,
+          "train_target_kl_after": 0.0028844078616658553,
+          "train_unfitted_target": {
+            "exact_expected_utility": 0.6253050597693055,
+            "gain_over_frozen_reference": 0.03620683790566799,
+            "mean_kl_to_reference": 0.019945708696454834,
+            "max_state_kl_to_reference": 0.019999999999999893
+          }
+        }
+      }
+    },
+    {
+      "seed": 71,
+      "train_states": 256,
+      "test_states": 512,
+      "synthetic_feedback_draws_shared_by_all_measured_arms": 4096,
+      "real_reader_calls": 0,
+      "provider_request_ids": [],
+      "alias_artifact": {
+        "mean_abs_alias_utility_gap_without_pool": 0.3662109375,
+        "mean_abs_alias_utility_gap_with_pool": 0.0,
+        "alias_pairs_with_spurious_nonzero_gap_without_pool": 630
+      },
+      "frozen_reference_test": {
+        "exact_expected_utility": 0.4971535691012786,
+        "gain_over_frozen_reference": 0.0,
+        "mean_kl_to_reference": 0.0,
+        "max_state_kl_to_reference": 0.0
+      },
+      "oracle_nonparametric_test": {
+        "exact_expected_utility": 0.5114656748797415,
+        "gain_over_frozen_reference": 0.014312105778462859,
+        "mean_kl_to_reference": 0.019999999999957194,
+        "max_state_kl_to_reference": 0.019999999999999823
+      },
+      "arms": {
+        "direct_noisy_advantage": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": -0.5085953775755037,
+              "gradient_norm_before_step": 0.025265429597454103,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.470097385578582e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": -0.519793921816029,
+              "gradient_norm_before_step": 0.021151553258064074,
+              "accepted_updates": 35,
+              "rejected_updates": 15,
+              "train_mean_kl_to_reference": 0.01999998079102521
+            },
+            {
+              "step": 100,
+              "loss_before_step": -0.519793921816029,
+              "gradient_norm_before_step": 0.021151553258064074,
+              "accepted_updates": 35,
+              "rejected_updates": 65,
+              "train_mean_kl_to_reference": 0.01999998079102521
+            },
+            {
+              "step": 150,
+              "loss_before_step": -0.519793921816029,
+              "gradient_norm_before_step": 0.021151553258064074,
+              "accepted_updates": 35,
+              "rejected_updates": 115,
+              "train_mean_kl_to_reference": 0.01999998079102521
+            },
+            {
+              "step": 200,
+              "loss_before_step": -0.519793921816029,
+              "gradient_norm_before_step": 0.021151553258064074,
+              "accepted_updates": 35,
+              "rejected_updates": 165,
+              "train_mean_kl_to_reference": 0.01999998079102521
+            },
+            {
+              "step": 250,
+              "loss_before_step": -0.519793921816029,
+              "gradient_norm_before_step": 0.021151553258064074,
+              "accepted_updates": 35,
+              "rejected_updates": 215,
+              "train_mean_kl_to_reference": 0.01999998079102521
+            },
+            {
+              "step": 300,
+              "loss_before_step": -0.519793921816029,
+              "gradient_norm_before_step": 0.021151553258064074,
+              "accepted_updates": 35,
+              "rejected_updates": 265,
+              "train_mean_kl_to_reference": 0.01999998079102521
+            },
+            {
+              "step": 350,
+              "loss_before_step": -0.519793921816029,
+              "gradient_norm_before_step": 0.021151553258064074,
+              "accepted_updates": 35,
+              "rejected_updates": 315,
+              "train_mean_kl_to_reference": 0.01999998079102521
+            },
+            {
+              "step": 400,
+              "loss_before_step": -0.519793921816029,
+              "gradient_norm_before_step": 0.021151553258064074,
+              "accepted_updates": 35,
+              "rejected_updates": 365,
+              "train_mean_kl_to_reference": 0.01999998079102521
+            }
+          ],
+          "accepted_updates": 35,
+          "rejected_updates": 365,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "eaccc14580564fe4bc006e9fcf79cf7f8b323129e9cf9b1fdda52d88a4c00580",
+          "parameter_l2_change": 0.5997444343184827,
+          "weights": [
+            0.19136885560527295,
+            0.270349197778133,
+            -0.24471967843226258,
+            -0.2106864527315834,
+            0.2688830143994407,
+            0.27093925712584976
+          ],
+          "train": {
+            "exact_expected_utility": 0.5085281885407571,
+            "gain_over_frozen_reference": 0.012786378505430076,
+            "mean_kl_to_reference": 0.01999998079102521,
+            "max_state_kl_to_reference": 0.10807456367330812
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.511103888591812,
+            "gain_over_frozen_reference": 0.013950319490533405,
+            "mean_kl_to_reference": 0.02167891879801806,
+            "max_state_kl_to_reference": 0.12377713246483837
+          }
+        },
+        "projection_without_pool": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": 2.066274416720476,
+              "gradient_norm_before_step": 0.014415166451978328,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.470045517102025e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": 2.0653759827761653,
+              "gradient_norm_before_step": 0.0008772519521407969,
+              "accepted_updates": 50,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0009912761639717742
+            },
+            {
+              "step": 100,
+              "loss_before_step": 2.0653728614587386,
+              "gradient_norm_before_step": 4.053996183501041e-05,
+              "accepted_updates": 100,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.000905782962215205
+            },
+            {
+              "step": 150,
+              "loss_before_step": 2.065372854106947,
+              "gradient_norm_before_step": 4.064999673321442e-06,
+              "accepted_updates": 150,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0009019831243507108
+            },
+            {
+              "step": 200,
+              "loss_before_step": 2.065372854032669,
+              "gradient_norm_before_step": 3.416580346436013e-07,
+              "accepted_updates": 200,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0009015451513355713
+            },
+            {
+              "step": 250,
+              "loss_before_step": 2.065372854032147,
+              "gradient_norm_before_step": 2.7757823575906538e-08,
+              "accepted_updates": 250,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0009015639357745695
+            },
+            {
+              "step": 300,
+              "loss_before_step": 2.065372854032144,
+              "gradient_norm_before_step": 1.5036456822474082e-09,
+              "accepted_updates": 300,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.00090156270549599
+            },
+            {
+              "step": 350,
+              "loss_before_step": 2.065372854032144,
+              "gradient_norm_before_step": 1.282440256827332e-10,
+              "accepted_updates": 350,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0009015626798137579
+            },
+            {
+              "step": 400,
+              "loss_before_step": 2.065372854032144,
+              "gradient_norm_before_step": 1.054486924665476e-11,
+              "accepted_updates": 400,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0009015626872924218
+            }
+          ],
+          "accepted_updates": 400,
+          "rejected_updates": 0,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "515b71c35fa0039477604c4bdc32c665b4d902df27a33b0c3e1ce60a8ba3e607",
+          "parameter_l2_change": 0.12558645746983063,
+          "weights": [
+            0.011376822507810823,
+            0.08217353981689882,
+            -0.0019204594856183745,
+            0.00028786862980566307,
+            0.05389267100718676,
+            0.07734238515933613
+          ],
+          "train": {
+            "exact_expected_utility": 0.4987890072843083,
+            "gain_over_frozen_reference": 0.0030471972489813175,
+            "mean_kl_to_reference": 0.0009015626872924218,
+            "max_state_kl_to_reference": 0.005336229897532383
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.5005711173783615,
+            "gain_over_frozen_reference": 0.0034175482770828648,
+            "mean_kl_to_reference": 0.00101167425683693,
+            "max_state_kl_to_reference": 0.006564159336685797
+          },
+          "train_target_kl_before": 0.019999999999985286,
+          "train_target_kl_after": 0.019098437311653588,
+          "train_unfitted_target": {
+            "exact_expected_utility": 0.4988119680361245,
+            "gain_over_frozen_reference": 0.0030701580007975247,
+            "mean_kl_to_reference": 0.019999999999985286,
+            "max_state_kl_to_reference": 0.0199999999999996
+          }
+        },
+        "projection_with_exact_pool": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": 2.0653911786223236,
+              "gradient_norm_before_step": 0.01970467370714752,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.386039921512734e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": 2.0637057333489937,
+              "gradient_norm_before_step": 0.0007554867780850776,
+              "accepted_updates": 50,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0015954616837166957
+            },
+            {
+              "step": 100,
+              "loss_before_step": 2.0637033286466693,
+              "gradient_norm_before_step": 7.250728349223614e-05,
+              "accepted_updates": 100,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0016938628297296066
+            },
+            {
+              "step": 150,
+              "loss_before_step": 2.0637033075355142,
+              "gradient_norm_before_step": 4.809065235030506e-06,
+              "accepted_updates": 150,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0016888221557169736
+            },
+            {
+              "step": 200,
+              "loss_before_step": 2.063703307432626,
+              "gradient_norm_before_step": 4.8777818549206717e-08,
+              "accepted_updates": 200,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0016878912151033617
+            },
+            {
+              "step": 250,
+              "loss_before_step": 2.0637033074326165,
+              "gradient_norm_before_step": 7.055885931986012e-09,
+              "accepted_updates": 250,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0016878739401352514
+            },
+            {
+              "step": 300,
+              "loss_before_step": 2.063703307432616,
+              "gradient_norm_before_step": 2.794288964787652e-09,
+              "accepted_updates": 300,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.001687871681431273
+            },
+            {
+              "step": 350,
+              "loss_before_step": 2.0637033074326165,
+              "gradient_norm_before_step": 6.710886512106571e-11,
+              "accepted_updates": 350,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.001687871188994681
+            },
+            {
+              "step": 400,
+              "loss_before_step": 2.063703307432616,
+              "gradient_norm_before_step": 1.4377255540272763e-11,
+              "accepted_updates": 400,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0016878711880181424
+            }
+          ],
+          "accepted_updates": 400,
+          "rejected_updates": 0,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "37d46e174240c6fce1ee8948e8315c433bfcb97ef2c5f986f51b84b5c0e99267",
+          "parameter_l2_change": 0.17212774663102656,
+          "weights": [
+            0.014974835403519331,
+            0.10963588471734405,
+            -0.002133415014866049,
+            0.00545187964933839,
+            0.0706579840712997,
+            0.11116142803509255
+          ],
+          "train": {
+            "exact_expected_utility": 0.499877459411719,
+            "gain_over_frozen_reference": 0.004135649376392048,
+            "mean_kl_to_reference": 0.0016878711880181424,
+            "max_state_kl_to_reference": 0.009864272225869473
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.5017869537689108,
+            "gain_over_frozen_reference": 0.004633384667632159,
+            "mean_kl_to_reference": 0.0018905976729941746,
+            "max_state_kl_to_reference": 0.011948419628832418
+          },
+          "train_target_kl_before": 0.019562219479456626,
+          "train_target_kl_after": 0.017874348289749382,
+          "train_unfitted_target": {
+            "exact_expected_utility": 0.4999100667526722,
+            "gain_over_frozen_reference": 0.004168256717345255,
+            "mean_kl_to_reference": 0.019562219479456626,
+            "max_state_kl_to_reference": 0.019999999999999907
+          }
+        },
+        "oracle_projection_fitted": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": 2.0543175032297754,
+              "gradient_norm_before_step": 0.061372445119758354,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.470092132834774e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": 2.0377977874241893,
+              "gradient_norm_before_step": 0.0023541223474437727,
+              "accepted_updates": 50,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.017931570819447407
+            },
+            {
+              "step": 100,
+              "loss_before_step": 2.0377722452176683,
+              "gradient_norm_before_step": 0.00037473170644050717,
+              "accepted_updates": 100,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.016352123497430697
+            },
+            {
+              "step": 150,
+              "loss_before_step": 2.037771594769204,
+              "gradient_norm_before_step": 1.7441853528870782e-05,
+              "accepted_updates": 150,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01655237732243133
+            },
+            {
+              "step": 200,
+              "loss_before_step": 2.037771593477627,
+              "gradient_norm_before_step": 2.188507477114759e-06,
+              "accepted_updates": 200,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.016546989841255036
+            },
+            {
+              "step": 250,
+              "loss_before_step": 2.037771593455717,
+              "gradient_norm_before_step": 1.2077765843365895e-07,
+              "accepted_updates": 250,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.016545970158779268
+            },
+            {
+              "step": 300,
+              "loss_before_step": 2.037771593455648,
+              "gradient_norm_before_step": 7.603605901229268e-09,
+              "accepted_updates": 300,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.016545913095212597
+            },
+            {
+              "step": 350,
+              "loss_before_step": 2.0377715934556475,
+              "gradient_norm_before_step": 6.11716468230778e-10,
+              "accepted_updates": 350,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01654591003532752
+            },
+            {
+              "step": 400,
+              "loss_before_step": 2.0377715934556475,
+              "gradient_norm_before_step": 5.147412048474823e-11,
+              "accepted_updates": 400,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01654590979817446
+            }
+          ],
+          "accepted_updates": 400,
+          "rejected_updates": 0,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "58e491cc165c32789e839b48a709a6647329dabb75add532b81a7cea2c2734b8",
+          "parameter_l2_change": 0.5459444797442837,
+          "weights": [
+            0.025091053375573366,
+            0.32127864198215844,
+            -0.06557636969624236,
+            -0.041308568387960924,
+            0.30131100191258026,
+            0.31210714546690005
+          ],
+          "train": {
+            "exact_expected_utility": 0.5090697727003872,
+            "gain_over_frozen_reference": 0.013327962665060228,
+            "mean_kl_to_reference": 0.01654590979817446,
+            "max_state_kl_to_reference": 0.08607153647251245
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.5119026531697196,
+            "gain_over_frozen_reference": 0.014749084068441033,
+            "mean_kl_to_reference": 0.018297420121017142,
+            "max_state_kl_to_reference": 0.09168574734013513
+          },
+          "train_target_kl_before": 0.019999417374810043,
+          "train_target_kl_after": 0.0034535076006819714,
+          "train_unfitted_target": {
+            "exact_expected_utility": 0.5091395731766696,
+            "gain_over_frozen_reference": 0.013397763141342577,
+            "mean_kl_to_reference": 0.019999417374810043,
+            "max_state_kl_to_reference": 0.01999999999999974
+          }
+        }
+      }
+    },
+    {
+      "seed": 101,
+      "train_states": 256,
+      "test_states": 512,
+      "synthetic_feedback_draws_shared_by_all_measured_arms": 4096,
+      "real_reader_calls": 0,
+      "provider_request_ids": [],
+      "alias_artifact": {
+        "mean_abs_alias_utility_gap_without_pool": 0.3125,
+        "mean_abs_alias_utility_gap_with_pool": 0.0,
+        "alias_pairs_with_spurious_nonzero_gap_without_pool": 548
+      },
+      "frozen_reference_test": {
+        "exact_expected_utility": 0.536959846749349,
+        "gain_over_frozen_reference": 0.0,
+        "mean_kl_to_reference": 0.0,
+        "max_state_kl_to_reference": 0.0
+      },
+      "oracle_nonparametric_test": {
+        "exact_expected_utility": 0.5695316908282805,
+        "gain_over_frozen_reference": 0.032571844078931586,
+        "mean_kl_to_reference": 0.01999999999998071,
+        "max_state_kl_to_reference": 0.019999999999999934
+      },
+      "arms": {
+        "direct_noisy_advantage": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": -0.5420081659931726,
+              "gradient_norm_before_step": 0.05923732838297608,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.737493416489744e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": -0.5665083882744117,
+              "gradient_norm_before_step": 0.05048264674864777,
+              "accepted_updates": 30,
+              "rejected_updates": 20,
+              "train_mean_kl_to_reference": 0.019999985509421368
+            },
+            {
+              "step": 100,
+              "loss_before_step": -0.5665083882744117,
+              "gradient_norm_before_step": 0.05048264674864777,
+              "accepted_updates": 30,
+              "rejected_updates": 70,
+              "train_mean_kl_to_reference": 0.019999985509421368
+            },
+            {
+              "step": 150,
+              "loss_before_step": -0.5665083882744117,
+              "gradient_norm_before_step": 0.05048264674864777,
+              "accepted_updates": 30,
+              "rejected_updates": 120,
+              "train_mean_kl_to_reference": 0.019999985509421368
+            },
+            {
+              "step": 200,
+              "loss_before_step": -0.5665083882744117,
+              "gradient_norm_before_step": 0.05048264674864777,
+              "accepted_updates": 30,
+              "rejected_updates": 170,
+              "train_mean_kl_to_reference": 0.019999985509421368
+            },
+            {
+              "step": 250,
+              "loss_before_step": -0.5665083882744117,
+              "gradient_norm_before_step": 0.05048264674864777,
+              "accepted_updates": 30,
+              "rejected_updates": 220,
+              "train_mean_kl_to_reference": 0.019999985509421368
+            },
+            {
+              "step": 300,
+              "loss_before_step": -0.5665083882744117,
+              "gradient_norm_before_step": 0.05048264674864777,
+              "accepted_updates": 30,
+              "rejected_updates": 270,
+              "train_mean_kl_to_reference": 0.019999985509421368
+            },
+            {
+              "step": 350,
+              "loss_before_step": -0.5665083882744117,
+              "gradient_norm_before_step": 0.05048264674864777,
+              "accepted_updates": 30,
+              "rejected_updates": 320,
+              "train_mean_kl_to_reference": 0.019999985509421368
+            },
+            {
+              "step": 400,
+              "loss_before_step": -0.5665083882744117,
+              "gradient_norm_before_step": 0.05048264674864777,
+              "accepted_updates": 30,
+              "rejected_updates": 370,
+              "train_mean_kl_to_reference": 0.019999985509421368
+            }
+          ],
+          "accepted_updates": 30,
+          "rejected_updates": 370,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "23e080927e605c1afc7631d21bb225007dc13e38f1dd1e0177e290048cffe80a",
+          "parameter_l2_change": 0.5893755709715961,
+          "weights": [
+            -0.2445125228270275,
+            -0.2457169287625611,
+            0.23679860672982786,
+            0.2434885885843131,
+            -0.2312828245897956,
+            0.24155405790039824
+          ],
+          "train": {
+            "exact_expected_utility": 0.5685478904898962,
+            "gain_over_frozen_reference": 0.027334740370661137,
+            "mean_kl_to_reference": 0.019999985509421368,
+            "max_state_kl_to_reference": 0.08203847281988003
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.5637116828951592,
+            "gain_over_frozen_reference": 0.026751836145810247,
+            "mean_kl_to_reference": 0.019058753861937422,
+            "max_state_kl_to_reference": 0.08796290925009376
+          }
+        },
+        "projection_without_pool": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": 2.0171775483051437,
+              "gradient_norm_before_step": 0.03279761014636505,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.737486958539491e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": 2.012612549413492,
+              "gradient_norm_before_step": 0.002434361586874076,
+              "accepted_updates": 50,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.005048495266202367
+            },
+            {
+              "step": 100,
+              "loss_before_step": 2.012587892725516,
+              "gradient_norm_before_step": 7.803675911233035e-05,
+              "accepted_updates": 100,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.004611508308981169
+            },
+            {
+              "step": 150,
+              "loss_before_step": 2.0125878664701657,
+              "gradient_norm_before_step": 3.856349262204955e-06,
+              "accepted_updates": 150,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.004589649290060924
+            },
+            {
+              "step": 200,
+              "loss_before_step": 2.012587866408441,
+              "gradient_norm_before_step": 2.9781033338445283e-07,
+              "accepted_updates": 200,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.004589706511622168
+            },
+            {
+              "step": 250,
+              "loss_before_step": 2.012587866408088,
+              "gradient_norm_before_step": 5.137090171245468e-08,
+              "accepted_updates": 250,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.004589694712264548
+            },
+            {
+              "step": 300,
+              "loss_before_step": 2.0125878664080767,
+              "gradient_norm_before_step": 4.8484768890420154e-09,
+              "accepted_updates": 300,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.004589683020628611
+            },
+            {
+              "step": 350,
+              "loss_before_step": 2.0125878664080763,
+              "gradient_norm_before_step": 2.2780166621607645e-10,
+              "accepted_updates": 350,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0045896818589012504
+            },
+            {
+              "step": 400,
+              "loss_before_step": 2.0125878664080763,
+              "gradient_norm_before_step": 2.038401589075221e-11,
+              "accepted_updates": 400,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.004589681892542451
+            }
+          ],
+          "accepted_updates": 400,
+          "rejected_updates": 0,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "bd66775388f3c7d8cc96852786c5b6dca23f758a1e25341f225c98ab3232eeb0",
+          "parameter_l2_change": 0.2837740008983892,
+          "weights": [
+            -0.11489978262168589,
+            -0.2433544222605509,
+            0.04380878669962727,
+            0.0625967120239061,
+            -0.01333689625062758,
+            0.04570467980091924
+          ],
+          "train": {
+            "exact_expected_utility": 0.5573320168782252,
+            "gain_over_frozen_reference": 0.016118866758990172,
+            "mean_kl_to_reference": 0.004589681892542451,
+            "max_state_kl_to_reference": 0.02023625257389424
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.5537043240988442,
+            "gain_over_frozen_reference": 0.01674447734949526,
+            "mean_kl_to_reference": 0.004798241791915889,
+            "max_state_kl_to_reference": 0.02855665325333289
+          },
+          "train_target_kl_before": 0.019928965555456882,
+          "train_target_kl_after": 0.01533928365838964,
+          "train_unfitted_target": {
+            "exact_expected_utility": 0.5575419237107281,
+            "gain_over_frozen_reference": 0.016328773591493085,
+            "mean_kl_to_reference": 0.019928965555456882,
+            "max_state_kl_to_reference": 0.01999999999999995
+          }
+        },
+        "projection_with_exact_pool": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": 2.0114578946466066,
+              "gradient_norm_before_step": 0.041976821663937396,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.737490510195569e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": 2.003901748597749,
+              "gradient_norm_before_step": 0.0016369663920642024,
+              "accepted_updates": 50,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.007927520525146566
+            },
+            {
+              "step": 100,
+              "loss_before_step": 2.0038901943165994,
+              "gradient_norm_before_step": 0.00022600763279202258,
+              "accepted_updates": 100,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.007491264913243808
+            },
+            {
+              "step": 150,
+              "loss_before_step": 2.003889961493396,
+              "gradient_norm_before_step": 1.2037273542736663e-05,
+              "accepted_updates": 150,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.007571299543117646
+            },
+            {
+              "step": 200,
+              "loss_before_step": 2.003889960845882,
+              "gradient_norm_before_step": 1.410273602177757e-06,
+              "accepted_updates": 200,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.007568328717210136
+            },
+            {
+              "step": 250,
+              "loss_before_step": 2.0038899608373075,
+              "gradient_norm_before_step": 6.972544880335652e-08,
+              "accepted_updates": 250,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.007567949566911971
+            },
+            {
+              "step": 300,
+              "loss_before_step": 2.003889960837287,
+              "gradient_norm_before_step": 2.356409442714912e-09,
+              "accepted_updates": 300,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.0075679345513084495
+            },
+            {
+              "step": 350,
+              "loss_before_step": 2.0038899608372867,
+              "gradient_norm_before_step": 2.1456464570411673e-10,
+              "accepted_updates": 350,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.007567933869889068
+            },
+            {
+              "step": 400,
+              "loss_before_step": 2.0038899608372867,
+              "gradient_norm_before_step": 2.4191746523998564e-11,
+              "accepted_updates": 400,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.007567933818172525
+            }
+          ],
+          "accepted_updates": 400,
+          "rejected_updates": 0,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "b8863546a89dfd45ba2c234b4251d1b260c78a8f06353f1db26785a0e3d329e0",
+          "parameter_l2_change": 0.3670175176202254,
+          "weights": [
+            -0.1435436927093102,
+            -0.31724148257097484,
+            0.05484672411915456,
+            0.08142323347323614,
+            -0.024138154671028093,
+            0.05687136056834942
+          ],
+          "train": {
+            "exact_expected_utility": 0.5618831286817554,
+            "gain_over_frozen_reference": 0.020669978562520352,
+            "mean_kl_to_reference": 0.007567933818172525,
+            "max_state_kl_to_reference": 0.03255388285009508
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.5584498421809329,
+            "gain_over_frozen_reference": 0.02148999543158393,
+            "mean_kl_to_reference": 0.007922356742862104,
+            "max_state_kl_to_reference": 0.046380574768648736
+          },
+          "train_target_kl_before": 0.019707416703730718,
+          "train_target_kl_after": 0.012139482894410915,
+          "train_unfitted_target": {
+            "exact_expected_utility": 0.5622122318148275,
+            "gain_over_frozen_reference": 0.02099908169559247,
+            "mean_kl_to_reference": 0.019707416703730718,
+            "max_state_kl_to_reference": 0.019999999999999962
+          }
+        },
+        "oracle_projection_fitted": {
+          "trace": [
+            {
+              "step": 1,
+              "loss_before_step": 1.995141945054439,
+              "gradient_norm_before_step": 0.06203650062125057,
+              "accepted_updates": 1,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 3.737495435541915e-05
+            },
+            {
+              "step": 50,
+              "loss_before_step": 1.978462659883148,
+              "gradient_norm_before_step": 0.007320170027611898,
+              "accepted_updates": 50,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.013867252500360243
+            },
+            {
+              "step": 100,
+              "loss_before_step": 1.9782087368328414,
+              "gradient_norm_before_step": 0.0005333605350880021,
+              "accepted_updates": 100,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.017159494991521446
+            },
+            {
+              "step": 150,
+              "loss_before_step": 1.9782074554041054,
+              "gradient_norm_before_step": 3.561962706247131e-05,
+              "accepted_updates": 150,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.016921044204222253
+            },
+            {
+              "step": 200,
+              "loss_before_step": 1.978207449815656,
+              "gradient_norm_before_step": 3.014799119334959e-06,
+              "accepted_updates": 200,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.016935660527885102
+            },
+            {
+              "step": 250,
+              "loss_before_step": 1.9782074497750317,
+              "gradient_norm_before_step": 2.2451526126119496e-07,
+              "accepted_updates": 250,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.016934414884230982
+            },
+            {
+              "step": 300,
+              "loss_before_step": 1.9782074497748074,
+              "gradient_norm_before_step": 5.956683307212645e-09,
+              "accepted_updates": 300,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.016934496896388568
+            },
+            {
+              "step": 350,
+              "loss_before_step": 1.9782074497748074,
+              "gradient_norm_before_step": 9.72976560057753e-10,
+              "accepted_updates": 350,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.016934495677765494
+            },
+            {
+              "step": 400,
+              "loss_before_step": 1.9782074497748074,
+              "gradient_norm_before_step": 6.054210542371055e-11,
+              "accepted_updates": 400,
+              "rejected_updates": 0,
+              "train_mean_kl_to_reference": 0.01693449525156741
+            }
+          ],
+          "accepted_updates": 400,
+          "rejected_updates": 0,
+          "initial_checkpoint_sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+          "checkpoint_sha256": "5ecda06fd321c4a32e73538112c4fd0532dbd2cadaa85502c71eb36a43494c9b",
+          "parameter_l2_change": 0.5615149928620878,
+          "weights": [
+            -0.19395369142856642,
+            -0.46489745553613027,
+            0.11941405227654146,
+            0.18378179767970126,
+            -0.06837224299861588,
+            0.09402754901636971
+          ],
+          "train": {
+            "exact_expected_utility": 0.5722451092168667,
+            "gain_over_frozen_reference": 0.031031959097631623,
+            "mean_kl_to_reference": 0.01693449525156741,
+            "max_state_kl_to_reference": 0.06619288102356738
+          },
+          "unseen_synthetic_test": {
+            "exact_expected_utility": 0.5691252318015546,
+            "gain_over_frozen_reference": 0.032165385052205675,
+            "mean_kl_to_reference": 0.017586323638997148,
+            "max_state_kl_to_reference": 0.0921571788331208
+          },
+          "train_target_kl_before": 0.019999999999979184,
+          "train_target_kl_after": 0.003065504720347727,
+          "train_unfitted_target": {
+            "exact_expected_utility": 0.5730138546970376,
+            "gain_over_frozen_reference": 0.03180070457780262,
+            "mean_kl_to_reference": 0.019999999999979184,
+            "max_state_kl_to_reference": 0.019999999999999588
+          }
+        }
+      }
+    }
+  ],
+  "wall_seconds": 15.075697855999806
+}

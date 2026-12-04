@@ -1,0 +1,38 @@
+{
+  "study_id": "milai-r4-self-evolve-20261204",
+  "base_commit": "91993f5b725903a42ef9bf2281bd337275ae1901",
+  "paths": {
+    "project_root": "/cra/milai-experiments/v13-qrag",
+    "dataset_root": "/cra/milai-datasets/memory_control_v1_2",
+    "teacher_checkpoint": "/cra/milai-experiments/v13-qrag/weights/round-models/a11-f11-PQ-A-6000/checkpoint",
+    "task_prompt": "MiLAi-Lab/docs/MILAI_SELF_EVOLVE_CODEX_TASK_20261204.md"
+  },
+  "limits": {
+    "max_cycles": 24,
+    "max_wall_hours": 48,
+    "cycle_timeout_minutes": 90,
+    "max_same_failure": 3,
+    "max_algorithm_revisions": 6,
+    "reader_call_cap": 32500
+  },
+  "required_packages": ["torch", "transformers", "numpy"],
+  "required_gpu_count": 1,
+  "codex_binary": "codex",
+  "completion_verifier": [
+    "{python}", "{repo}/MiLAi-Lab/tools/verify_self_evolve_completion.py",
+    "--config", "{config}", "--output", "{output}"
+  ],
+  "poll_seconds": 2,
+  "training": {
+    "startup_reader_call_cap": 7500,
+    "full_reader_call_cap": 25000,
+    "primary_training_arms": ["D", "M"],
+    "evaluation_arms": ["T", "S0", "D", "M"],
+    "rounds": 3,
+    "startup_roots_per_round": 48,
+    "full_roots_per_round": 192,
+    "fresh_confirmation_calls": 0,
+    "mutable_candidates_must_use_train_selection": true,
+    "frozen_reader_and_native_scorer": true
+  }
+}

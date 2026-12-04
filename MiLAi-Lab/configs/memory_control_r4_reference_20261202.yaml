@@ -1,0 +1,111 @@
+# MiLAi R4 proposed experiment contract, not an executed run.
+# Paths in teacher.checkpoint are relative to project_root.
+# See milai_r4_plan.md for formulas, stage conditions and budgets.
+study: milai_memory_control_r4
+status: planned
+base_commit: 91993f5b725903a42ef9bf2281bd337275ae1901
+project_root: /cra/milai-experiments/v13-qrag
+experiment_root: /cra/milai-experiments/v13-qrag/r4
+dataset_root: /cra/milai-datasets/memory_control_v1
+sources: [musique_full, qasper, personamem_v2]
+reader: frozen_existing_contract
+retriever: frozen_r2_hybrid
+teacher:
+  checkpoint: weights/round-models/a11-f11-PQ-A-6000/checkpoint
+  utility_lambda: 0.1
+  target: epsilon_smoothed_greedy
+  epsilon: 0.005
+representation:
+  encoder_from: teacher_checkpoint
+  pooling: teacher_pooler_plus_relevance
+  feature_width: from_adapter
+  visibility: r2_union_v1
+  extra_global_2048_truncation: false
+  object_tokens: 1
+  head_width: 384
+  head_layers: 2
+  head_attention_heads: 6
+warm:
+  state_caps: [9000, 13500, 18000]
+  per_group_new_state_caps: [6, 3, 3]
+  epochs_each_stage: {min: 5, max: 20}
+  final_stage_extension_max_epochs: 40
+  optimizer_reset_after_data_growth: true
+  batch_size: 128
+  learning_rate: 0.0001
+panel:
+  mandatory: [current_handoff, reference_argmax]
+  random_draws: 5_minus_number_of_unique_mandatory_actions
+  replacement: true
+  proposal_uniform_weight: 0.5
+  reader_repeats: 2
+  repeat_root_fraction: 0.25
+  repeat_root_reader_repeats_by_continuation: [4, 2]
+projection:
+  objective: mean_utility_minus_kl
+  kl_beta: 0.05
+  kl_cap: 0.02
+  outside_panel_target: unchanged_reference_probability
+  utility_cost_weight: 0.05
+  utility_cost_normalizer: 2048
+fit:
+  batch_size: 64
+  learning_rate: 0.000025
+  epochs: {min: 10, max: 40}
+  conditional_max_total_updates: 400
+  preservation_fraction: 0.2
+  fit_seed: 11
+  additional_fit_seeds: [23, 47]
+study_tiers:
+  startup: {initial_checkpoint: S0, roots_per_round: 48, rounds: 3, dev_groups: 48, hard_call_cap: 7500}
+  full: {initial_checkpoint: S0, reset_round_index: true, roots_per_round: 192, rounds: 3, dev_groups: 120, hard_call_cap: 25000}
+pool_namespace_contains_tier: true
+primary_arms: [T, S0, D, M]
+training_arms: [D, M]
+extended_arms: [F, QR]
+evaluation:
+  action_seeds: [101, 202]
+  reader_repeats: 2
+  material_budgets: [1024, 1536, 2048]
+  extra_budget_arms: [T, M]
+  native_group_bootstrap_draws: 10000
+  actual_input_matching_tolerance: 0.05
+  confirmation_requires_unexposed_native_groups: true
+
+projection_splits:
+  startup_per_source: {fit: 13, select: 3}
+  full_per_source: {fit: 51, select: 13}
+  native_group_roles_fixed_across_rounds: true
+reader_pool:
+  sharing_scope: [current_round_or_evaluation_window, same_native_group, exact_full_bundle]
+  share_partial_musique_companions: false
+  reuse_previous_round_answers_as_fresh_values: false
+  generate_all_trajectories_before_reading_current_window_scores: true
+curriculum_per_source:
+  startup:
+    - {cold: 8, visited: 4, suffix: 4}
+    - {cold: 10, visited: 4, suffix: 2}
+    - {cold: 12, visited: 4, suffix: 0}
+  full:
+    - {cold: 32, visited: 16, suffix: 16}
+    - {cold: 40, visited: 16, suffix: 8}
+    - {cold: 48, visited: 16, suffix: 0}
+budgets:
+  startup_success_upper: 7104
+  startup_hard_cap: 7500
+  full_incremental_success_upper: 24320
+  full_incremental_hard_cap: 25000
+  core_cumulative_hard_cap: 32500
+  fixed_continuation_extension_if_shared_first_round: 8320
+  fixed_continuation_extension_if_unshared_first_round: 12160
+  qr_extra_eval_single_configuration: 640
+  confirmation_example_success_upper: 2048
+  confirmation_example_hard_cap: 2240
+  extension_budgets_are_separate: true
+compute:
+  controller_gpu_count: 2
+  controller_gpu_memory_gb: 40
+  prefer_single_gpu_for_small_head: true
+  reader_device_inventory_required: true
+  if_only_two_total_gpus: phased_prepare_measure_fit
+  record_reader_and_controller_gpu_hours_separately: true
